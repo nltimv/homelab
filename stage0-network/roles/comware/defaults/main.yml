@@ -17,6 +17,12 @@ comware_users:
     # https keeps the web interface; Comware prints the types in this order.
     service_type: https ssh terminal
     role: network-admin
+  # The login apply.yml uses (vault_comware_ssh_user), authenticated by SSH key.
+  # It must be listed here, or `configuration replace` would delete it.
+  - name: nltimv
+    password: "{{ vault_comware_nltimv_password_hash }}"
+    service_type: ssh terminal
+    role: network-admin
 
 comware_vty_user_role: network-admin
 comware_ntp_servers: []
@@ -77,7 +83,7 @@ comware_safety_net_delay: "00:10"  # hh:mm — long enough to test, short enough
 
 # How to talk to the device. Comware 7 needs `ssh server enable` and
 # `scp server enable`; the account needs the network-admin role.
-comware_ssh_user: "{{ vault_comware_ssh_user | default('admin') }}"
+comware_ssh_user: "{{ vault_comware_ssh_user | default('nltimv') }}"
 comware_ssh_port: 22
 comware_ssh_base_argv:
   - ssh

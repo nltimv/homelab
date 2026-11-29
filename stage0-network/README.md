@@ -67,7 +67,8 @@ ansible-galaxy collection install -r requirements.yml
 ln -s ~/src/homelab-secrets/stage0-network/vault.sops.yml group_vars/all/vault.sops.yml
 ```
 
-The vault supplies `vault_comware_ssh_user`, `vault_comware_admin_password_hash`
+The vault supplies `vault_comware_ssh_user`, `vault_comware_admin_password_hash`,
+`vault_comware_nltimv_password_hash`
 (the *hashed* form, exactly as `display current-configuration` prints it),
 `vault_opnsense_api_key` and `vault_opnsense_api_secret`. It is decrypted in
 place by the `community.sops` vars plugin, so no plaintext copy is ever written
