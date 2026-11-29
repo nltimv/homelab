@@ -74,7 +74,8 @@ vlans:
 
   # VLAN 50 (iot) is deferred (§4.8): the APs hang off an unmanaged switch, so
   # there is nothing to put in it yet. The trunk to Proxmox already permits it
-  # so enabling it later needs no port change — uncomment, re-render, apply.
+  # so enabling it later needs no port change. It already exists at layer 2 in
+  # `reserved_vlans` below: to route it, drop it there, uncomment this, apply.
   # - id: 50
   #   name: iot
   #   subnet: 10.100.50.0/24
@@ -94,6 +95,13 @@ vlans:
 # VLAN 1 has no SVI and no route: unconfigured ports land here by default and
 # are therefore quarantined without any explicit configuration.
 quarantine_vlan: 1
+
+# VLANs that exist on the switch at layer 2 only, so ports can already be
+# assigned and labelled. No subnet, no SVI, no route and no DHCP: a device
+# plugged in here reaches nothing. Moving one into `vlans` turns it on.
+reserved_vlans:
+  - { id: 50, name: iot,   description: "IoT - not routed yet" }
+  - { id: 60, name: guest, description: "Guest - not routed yet" }
 
 # -----------------------------------------------------------------------------
 # Named infrastructure addresses. Policy rules below reference these by name so
@@ -175,15 +183,29 @@ internet_egress:
   # - { vlan: iot,   action: permit }   # internet yes, internal no (see policy)
 
 # -----------------------------------------------------------------------------
-# Physical port map (§4.3), as the estate is actually patched. Exactly one
-# trunk in the whole estate.
+# Physical port map (§4.3).
+#
+# `port_groups` gives every 1 GbE port a fixed VLAN, so the switch can be
+# labelled and a new device only needs the right block of ports. Ports not in a
+# group stay in the quarantine VLAN (41-46 are kept free for future trunks).
+# `ports` names the cabled devices; one inside a group must use the group's
+# VLAN, so the label on the switch never lies.
 # -----------------------------------------------------------------------------
+port_group_prefix: GigabitEthernet1/0/
+port_groups:
+  - { first: 1,  last: 8,  vlan: 10, description: "mgmt" }
+  - { first: 9,  last: 16, vlan: 20, description: "servers" }
+  - { first: 17, last: 24, vlan: 40, description: "clients" }
+  - { first: 25, last: 32, vlan: 50, description: "iot" }
+  - { first: 33, last: 40, vlan: 60, description: "guest" }
+  - { first: 47, last: 48, vlan: 99, description: "transit" }
+
 ports:
-  - name: GigabitEthernet1/0/15
+  - name: GigabitEthernet1/0/48
     description: "OPNsense LAN"
     type: access
     vlan: 99
-  - name: GigabitEthernet1/0/47
+  - name: GigabitEthernet1/0/1
     description: "R640 iDRAC"
     type: access
     vlan: 10

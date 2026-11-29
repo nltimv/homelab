@@ -38,7 +38,7 @@
 vlan {{ quarantine_vlan }}
  description quarantine - no SVI, no route
 #
-{% for vlan in vlans | sort(attribute='id') %}
+{% for vlan in (vlans + reserved_vlans | default([])) | sort(attribute='id') %}
 vlan {{ vlan.id }}
  name {{ vlan.name }}
  description {{ vlan.description }}
@@ -116,7 +116,17 @@ interface Vlan-interface{{ vlan.id }}
 {% endif %}
 #
 {% endfor %}
-{#  ------------------------------------------------------- physical ports  #}
+{#  ------------------------------------------------------- physical ports
+    Port groups first, minus any port that names a cabled device below.  #}
+{% set named = ports | map(attribute='name') | list %}
+{% for group in port_groups | default([]) %}
+{% for index in range(group.first, group.last + 1) if (port_group_prefix ~ index) not in named %}
+interface {{ port_group_prefix }}{{ index }}
+ description {{ group.description }}
+ port access vlan {{ group.vlan }}
+#
+{% endfor %}
+{% endfor %}
 {% for port in ports %}
 interface {{ port.name }}
  description {{ port.description }}
@@ -131,7 +141,12 @@ interface {{ port.name }}
 #
 {% endfor %}
 {% if comware_quarantine_unused %}
-{% set configured = ports | map(attribute='name') | list %}
+{% set configured = named %}
+{% for group in port_groups | default([]) %}
+{% for index in range(group.first, group.last + 1) %}
+{% set _ = configured.append(port_group_prefix ~ index) %}
+{% endfor %}
+{% endfor %}
 {% for pr in comware_port_ranges %}
 {% for index in range(pr.first, pr.last + 1) if (pr.prefix ~ index) not in configured %}
 interface {{ pr.prefix }}{{ index }}

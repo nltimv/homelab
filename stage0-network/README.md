@@ -158,8 +158,10 @@ if it was never wanted. Iterate until `--strict` is quiet, and only then apply.
 - **DHCP reservations and household specifics in Kea.** The relayed subnets are
   created if missing; an existing subnet is reported, never rewritten, because
   Kea also holds things this repo does not model.
-- **VLAN 50 (IoT/guest).** Commented out in `network.yml`, but already
-  permitted on the trunk so enabling it needs no port change.
+- **Routing for VLAN 50 (IoT) and VLAN 60 (guest).** Both exist at layer 2
+  in `reserved_vlans`, with ports 25-32 and 33-40 labelled for them, but have
+  no subnet, SVI, DHCP or policy yet. VLAN 50 is already permitted on the
+  Proxmox trunk.
 - **Suricata, aliases and any north-south policy beyond per-VLAN egress.**
 
 ## Confirm against your own firmware

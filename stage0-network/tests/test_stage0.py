@@ -106,6 +106,19 @@ check(
     not validate_model(mutate(**{"ports.2.pvid": 40})),
     "a trunk whose PVID is not in its permit list is rejected",
 )
+idrac_port = next(i for i, p in enumerate(MODEL["ports"]) if p["description"] == "R640 iDRAC")
+check(
+    not validate_model(mutate(**{f"ports.{idrac_port}.vlan": 40})),
+    "a cabled port that contradicts its port group's VLAN is rejected",
+)
+check(
+    not validate_model(mutate(**{"port_groups.1.first": 5})),
+    "overlapping port groups are rejected",
+)
+check(
+    not validate_model(mutate(**{"port_groups.3.vlan": 70})),
+    "a port group in a VLAN that does not exist is rejected",
+)
 check(
     not validate_model(mutate(**{"default_gateway": "10.100.99.9"})),
     "a default gateway that is not the router is rejected",
@@ -146,6 +159,21 @@ check(
     "port trunk permit vlan 10 20 50" in config,
     "VLAN 50 is pre-permitted on the trunk, so enabling IoT needs no port change",
 )
+check(
+    "interface GigabitEthernet1/0/30\n description iot\n port access vlan 50\n" in config,
+    "port groups render one access block per port",
+)
+check(
+    "interface GigabitEthernet1/0/44\n" not in config,
+    "ports outside every group stay unconfigured, in the quarantine VLAN",
+)
+check(
+    config.count("interface GigabitEthernet1/0/1\n") == 1
+    and "interface GigabitEthernet1/0/1\n description R640 iDRAC\n" in config,
+    "a cabled port inside a group is rendered once, with its own description",
+)
+check("vlan 60\n name guest\n" in config, "reserved VLANs exist at layer 2")
+check("Vlan-interface60" not in config, "reserved VLANs get no SVI")
 check("scheduler schedule" not in config, "the safety net is not in the steady-state config")
 check(
     "scheduler schedule SAFETY-NET"
@@ -201,8 +229,8 @@ check(
 )
 
 with_defaults = config.replace(
-    "interface GigabitEthernet1/0/15\n",
-    "interface GigabitEthernet1/0/15\n port link-mode bridge\n",
+    "interface GigabitEthernet1/0/48\n",
+    "interface GigabitEthernet1/0/48\n port link-mode bridge\n",
 )
 check(
     comware.has_drift(comware.drift(with_defaults, config)),

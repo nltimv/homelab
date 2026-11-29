@@ -169,8 +169,35 @@ def main() -> int:
         if entry["vlan"] not in by_name:
             fail(f"internet_egress: no VLAN named {entry['vlan']}")
 
+    # --- reserved (layer-2 only) VLANs ------------------------------------
+    reserved = model.get("reserved_vlans") or []
+    for entry in reserved:
+        if entry["id"] in {v["id"] for v in vlans}:
+            fail(f"reserved VLAN {entry['id']} is also a routed VLAN - keep it in one list")
+        if entry["id"] == model["quarantine_vlan"]:
+            fail(f"reserved VLAN {entry['id']} is the quarantine VLAN")
+    names_all = [v["name"] for v in vlans] + [r["name"] for r in reserved]
+    if len(names_all) != len(set(names_all)):
+        fail("a VLAN name is used twice across vlans and reserved_vlans")
+
     # --- ports -------------------------------------------------------------
-    ids = {v["id"] for v in vlans} | {model["quarantine_vlan"]}
+    ids = {v["id"] for v in vlans} | {r["id"] for r in reserved} | {model["quarantine_vlan"]}
+
+    group_of: dict[str, dict] = {}
+    prefix = model.get("port_group_prefix", "")
+    for group in model.get("port_groups") or []:
+        label = f"port group {group['first']}-{group['last']}"
+        if group["first"] > group["last"]:
+            fail(f"{label}: starts after it ends")
+        if group["vlan"] not in ids:
+            fail(f"{label}: VLAN {group['vlan']} does not exist")
+        if group["vlan"] == model["quarantine_vlan"]:
+            fail(f"{label}: ports are already in the quarantine VLAN without a group")
+        for index in range(group["first"], group["last"] + 1):
+            name = f"{prefix}{index}"
+            if name in group_of:
+                fail(f"{label}: {name} is already in another port group")
+            group_of[name] = group
     names = [p["name"] for p in model["ports"]]
     duplicates = {n for n in names if names.count(n) > 1}
     if duplicates:
@@ -189,6 +216,14 @@ def main() -> int:
                 fail(f"port {port['name']}: the quarantine VLAN must not be trunked")
         else:
             fail(f"port {port['name']}: unknown type {port['type']}")
+
+        group = group_of.get(port["name"])
+        if group is not None:
+            if port["type"] != "access" or port["vlan"] != group["vlan"]:
+                fail(
+                    f"port {port['name']}: sits in the VLAN {group['vlan']} port group, "
+                    "so it must be an access port in that VLAN"
+                )
 
     # --- the rendered config ----------------------------------------------
     # Comware is unhappy with non-ASCII in descriptions and comments, and the
