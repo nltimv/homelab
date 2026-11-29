@@ -14,7 +14,8 @@ comware_sysname: sw-core
 comware_users:
   - name: admin
     password: "{{ vault_comware_admin_password_hash }}"
-    service_type: ssh terminal
+    # https keeps the web interface; Comware prints the types in this order.
+    service_type: https ssh terminal
     role: network-admin
 
 comware_vty_user_role: network-admin
@@ -25,7 +26,8 @@ comware_ntp_servers: []
 # go at the end and are written at column 0, so they can open whole blocks.
 # This is where anything the model does not cover belongs — SSH public keys,
 # STP tuning, SNMP, logging hosts. See README "Adopting an existing switch".
-comware_global_lines: []
+comware_global_lines:
+  - ip https enable             # the web interface, for the users allowed https
 comware_extra_lines: []
 
 # ACL numbering: advanced ACLs live in 3000-3999, so VLAN 20 -> 3020 (§4.5).
