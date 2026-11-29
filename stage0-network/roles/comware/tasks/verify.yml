@@ -12,7 +12,8 @@
   ansible.builtin.set_fact:
     comware_drift: >-
       {{ comware_running.stdout | comware_drift(comware_rendered_config,
-                                                strict=comware_strict_drift) }}
+                                                strict=comware_strict_drift,
+                                                ignore=comware_drift_ignore) }}
 
 - name: comware | drift report
   ansible.builtin.debug:

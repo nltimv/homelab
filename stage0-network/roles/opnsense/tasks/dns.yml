@@ -6,9 +6,9 @@
 # resolve to services on that host stop resolving.
 
 - name: opnsense | forward {{ site.internal_zone }} to netcore
-  ansibleguy.opnsense.unbound_domain:
+  oxlorg.opnsense.unbound_forward:
     domain: "{{ site.internal_zone }}"
-    server: "{{ infra_hosts.netcore.ip }}"
+    target: "{{ infra_hosts.netcore.ip }}"
     description: "{{ opnsense_marker }} - authoritative internal zone"
     state: present
     enabled: true

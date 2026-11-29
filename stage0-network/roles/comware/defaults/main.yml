@@ -57,9 +57,10 @@ comware_port_ranges:
 # `replace` — scp the file and let Comware diff it (§4.7). Converges exactly,
 #             including removing config that is no longer in the repo.
 # `merge`   — feed the same file through the CLI. Only adds and updates, never
-#             removes. Use it for the first cautious applies, and when
-#             `configuration replace file` is not on your firmware (verify #2).
-comware_apply_method: replace
+#             removes. The default: switch to `replace` once `tools/drift.py
+#             --strict` is quiet against the device and `configuration replace
+#             file` has been seen to work on this firmware (verify #2).
+comware_apply_method: merge
 
 comware_remote_config_path: "flash:/homelab.cfg"
 comware_build_dir: "{{ playbook_dir }}/../build"
@@ -98,6 +99,18 @@ comware_running_path: "{{ comware_build_dir }}/{{ inventory_hostname }}.running.
 # Verify behaviour.
 comware_fail_on_drift: true
 comware_strict_drift: false      # true also reports device blocks we do not manage
+
+# Lines the device prints inside a managed block on its own, which are not
+# drift. Regexes, matched against the whitespace-normalised line. These are the
+# usual Comware 7 defaults; trim or extend the list from a real capture.
+comware_drift_ignore:
+  - '^port link-mode bridge$'                              # every physical port
+  - '^authorization-attribute user-role network-operator$' # every local user
+  - '^user-role network-operator$'                          # line vty default
+
+# apply.yml shows the drift it is about to fix and waits for Enter. Set true
+# only for a run you have already reviewed with verify.yml.
+comware_skip_pause: false
 
 # Fully-assembled argument vectors, so every task talks to the device the same
 # way and there is one place to change transport behaviour.

@@ -1,10 +1,11 @@
 ---
 collections:
-  # OPNsense REST API modules. Confirm its Kea coverage before relying on it
-  # for DHCP — roles/opnsense/tasks/dhcp.yml goes straight to the API for that
-  # reason (plan §12, verify #4).
-  - name: ansibleguy.opnsense
-    version: ">=1.2.0"
+  # OPNsense REST API modules. Published as ansibleguy.opnsense until the
+  # project moved to the oxlorg namespace; only oxlorg.opnsense is maintained.
+  # It now has Kea modules (dhcp_subnet), but roles/opnsense/tasks/dhcp.yml
+  # stays on the raw API because it must never rewrite an existing subnet.
+  - name: oxlorg.opnsense
+    version: ">=26.1.0"
   # Decrypts group_vars/all/vault.sops.yml in place, so no plaintext secret
   # ever lands on disk.
   - name: community.sops

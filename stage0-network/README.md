@@ -26,7 +26,6 @@ playbooks/verify.yml           read-only drift check on both devices
 playbooks/apply.yml            converge both devices (explicit confirmation required)
 tools/                         the same rendering, validation and drift check without Ansible
 tests/                         hardware-free tests of all of the above
-ci/                            the GitHub Actions workflow, to be moved into .github/workflows/
 ```
 
 Everything renders from `network.yml`. Without it the VLAN model would be
@@ -36,9 +35,7 @@ LB-IPAM pool — and they would drift. Later stages read the same file: stage 1
 for `bridge-vids`, stage 2 for node addresses that must sit outside the DHCP and
 LB pools, stage 3 for the `CiliumLoadBalancerIPPool`.
 
-`ci/github-actions-stage0.yml` runs `tools/` and `tests/` on every change; move
-it to `.github/workflows/stage0.yml` to enable it (it could not be pushed there
-from the session that wrote it, which lacked the `workflow` OAuth scope).
+`.github/workflows/stage0.yml` runs `tools/` and `tests/` on every change.
 
 ## Prerequisites
 
@@ -103,19 +100,22 @@ meaningful — and it is also how you lock yourself out. So:
 
 1. **`save`** — the safety net reboots to the *saved* config, so the saved
    config must be the known-good one currently running.
-2. **arm** — the SAFETY-NET reboot job is rendered *into* the config being
-   applied, so it exists from the instant the risky change lands. It is not in
-   the saved config, so the reboot removes it.
+2. **arm** — the SAFETY-NET reboot job is configured in a session of its own
+   and confirmed with `display scheduler schedule` before anything risky is
+   sent. It is not in the saved config, so the reboot removes it.
 3. **apply** — `scp` to `flash:` then `configuration replace`.
 4. **prove** — reachability, then a full drift check.
 5. **disarm and save** — only once step 4 passed. If contact was lost instead,
    nobody disarms anything and the switch reboots itself back within ten
    minutes.
 
-Set `comware_apply_method: merge` to feed the same file through the CLI instead.
-It only adds and updates, never removes — the right choice for the first few
-applies, and the fallback if `configuration replace file` turns out not to be on
-your firmware.
+`comware_apply_method` defaults to `merge`, which feeds the same file through
+the CLI. It only adds and updates, never removes. Set it to `replace` once
+`tools/drift.py --strict` is quiet against the device and `configuration
+replace file` has been seen to work on this firmware.
+
+Before step 1, `apply.yml` prints the drift it is about to fix and waits for
+Enter; Ctrl-C there changes nothing.
 
 ## Adopting a switch that was configured by hand
 
@@ -129,7 +129,9 @@ tools/drift.py running.cfg --strict
 ```
 
 Lines under `only on device` and `unmanaged on device` are what `replace` would
-delete. Each one is a decision: fold it into `network.yml` if it is part of the
+delete. Lines the device prints on its own inside a managed block, such as
+`port link-mode bridge`, are listed in `comware_drift_ignore` and are not
+drift. Each one is a decision: fold it into `network.yml` if it is part of the
 model, into `comware_extra_lines` (or `comware_global_lines`) if it is
 device-specific — SSH host keys, STP tuning, SNMP, logging hosts — or let it go
 if it was never wanted. Iterate until `--strict` is quiet, and only then apply.
@@ -168,6 +170,6 @@ These are the assumptions this code makes about hardware it cannot ask:
 | 1 | The 5130 is the **EI** feature set — SVI addressing, `packet-filter`, `dhcp select relay` | Everything |
 | 2 | `configuration replace file` exists | `comware_apply_method: replace` — fall back to `merge` |
 | 3 | The `scheduler job` / `scheduler schedule` syntax matches | The safety net, which you will not notice is wrong until you need it |
-| 4 | `ansibleguy.opnsense` covers what the router role uses, and the Kea API paths are current | `roles/opnsense` |
+| 4 | `oxlorg.opnsense` module arguments match what the router role passes, and the Kea API paths are current | `roles/opnsense` |
 | 5 | Comware echoes well-known ports by name (`dns`, `domain`, `bootps`) | Harmless but noisy: every verify would report drift. Fix the maps in `roles/comware/defaults/main.yml` |
 | 6 | `scp -O` (legacy protocol) works against the switch | Copying the config to `flash:` |

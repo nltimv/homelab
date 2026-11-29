@@ -56,6 +56,10 @@
       subnet4:
         subnet: "{{ item.subnet }}"
         description: "{{ opnsense_marker }} - VLAN {{ item.id }} ({{ item.name }}), reached by relay"
+        # On by default, and it fills routers/DNS from the interface the
+        # subnet is attached to. A relayed subnet has none, so the values
+        # below would be ignored and clients would get no gateway.
+        option_data_autocollect: "0"
         option_data:
           routers: "{{ item.svi }}"
           domain_name_servers: "{{ infra_hosts.opnsense.ip }}"
@@ -68,7 +72,11 @@
   loop: "{{ opnsense_kea_missing }}"
   loop_control:
     label: "VLAN {{ item.id }} {{ item.subnet }}"
+  register: opnsense_kea_added
   changed_when: true
+  # OPNsense answers a rejected object with HTTP 200 and a `validations` map,
+  # so the status code alone says nothing.
+  failed_when: opnsense_kea_added.json.result | default('') != 'saved'
 
 - name: opnsense | apply the Kea configuration
   ansible.builtin.uri:

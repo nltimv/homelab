@@ -5,9 +5,11 @@
 #
 #   1. save   — the safety net reboots to the SAVED config, so the saved config
 #               must be the known-good one we are running right now.
-#   2. arm    — the safety net is rendered INTO the config we are about to
-#               apply, so it exists from the instant the risky change lands.
-#               It is not in the saved config, so a reboot removes it.
+#   2. arm    — the safety net is configured in a session of its own, and
+#               confirmed with `display scheduler schedule`, before anything
+#               risky is sent. It is not in the saved config, so a reboot
+#               removes it. (It is also rendered into the applied file, so a
+#               `configuration replace` does not remove it again.)
 #   3. apply  — configuration replace (converges exactly), or merge (adds only).
 #   4. prove  — reachability, then a full drift check.
 #   5. disarm + save — only once step 4 passed. If we lost contact instead,
@@ -30,6 +32,16 @@
       through. Use playbooks/verify.yml, which is read-only by construction.
   run_once: true
 
+# configuration replace removes every local user the file does not list, so
+# the account this playbook logs in with has to be one of them.
+- name: comware | refuse to apply a config that would delete our own login
+  ansible.builtin.assert:
+    that: comware_ssh_user in (comware_users | map(attribute='name') | list)
+    fail_msg: >-
+      This would log in as {{ comware_ssh_user }}, but comware_users only
+      defines {{ comware_users | map(attribute='name') | join(', ') }}. Applying
+      would remove the account the rest of this run depends on.
+
 - name: comware | render the steady-state configuration
   ansible.builtin.import_tasks: render.yml
 
@@ -39,8 +51,17 @@
 - name: comware | show what this apply will change
   ansible.builtin.debug:
     msg: >-
-      {{ comware_running.stdout | comware_drift(comware_rendered_config)
+      {{ comware_running.stdout | comware_drift(comware_rendered_config,
+                                                ignore=comware_drift_ignore)
          | comware_drift_lines }}
+
+- name: comware | last chance to stop
+  ansible.builtin.pause:
+    prompt: >-
+      The lines above are what this apply changes on {{ inventory_hostname }}
+      ({{ comware_apply_method }} mode). Press Enter to save, arm the
+      SAFETY-NET and apply, or Ctrl-C then A to abort with nothing changed
+  when: not comware_skip_pause | bool
 
 - name: comware | save the running configuration as the safety net's rollback target
   ansible.builtin.command:
@@ -50,6 +71,34 @@
       quit
   delegate_to: localhost
   changed_when: true
+
+- name: comware | arm the safety net before anything risky is sent
+  ansible.builtin.command:
+    argv: "{{ comware_ssh_argv }}"
+    stdin: |
+      system-view
+      scheduler job {{ comware_safety_net_job }}
+      command 1 reboot force
+      quit
+      scheduler schedule {{ comware_safety_net_schedule }}
+      job {{ comware_safety_net_job }}
+      time once delay {{ comware_safety_net_delay }}
+      return
+      quit
+  delegate_to: localhost
+  register: comware_arm
+  changed_when: true
+  failed_when: comware_arm.rc != 0 or (comware_arm.stdout | comware_cli_errors | length > 0)
+
+# If the scheduler syntax is wrong for this firmware (verify #3), this is where
+# it shows, before the switch has been touched.
+- name: comware | confirm the safety net is armed
+  ansible.builtin.command:
+    argv: "{{ comware_ssh_argv + ['display scheduler schedule'] }}"
+  delegate_to: localhost
+  register: comware_armed
+  changed_when: false
+  failed_when: comware_armed.rc != 0 or comware_safety_net_schedule not in comware_armed.stdout
 
 - name: comware | re-render with the safety net armed
   ansible.builtin.import_tasks: render.yml
@@ -78,7 +127,9 @@
       delegate_to: localhost
       register: comware_replace
       changed_when: true
-      failed_when: comware_replace.rc != 0 or ('Error' in comware_replace.stdout)
+      failed_when: >-
+        comware_replace.rc != 0
+        or (comware_replace.stdout | comware_cli_errors | length > 0)
       when: comware_apply_method == 'replace'
 
     # Additive path: feed the same rendered file through the CLI. It never
@@ -87,14 +138,13 @@
     - name: comware | merge the configuration through the CLI
       ansible.builtin.command:
         argv: "{{ comware_ssh_argv }}"
-        stdin: |
-          system-view
-          {{ comware_rendered_config }}
-          quit
+        stdin: "{{ comware_rendered_config | comware_merge_script }}"
       delegate_to: localhost
       register: comware_merge
       changed_when: true
-      failed_when: comware_merge.rc != 0 or ('Error' in comware_merge.stdout)
+      failed_when: >-
+        comware_merge.rc != 0
+        or (comware_merge.stdout | comware_cli_errors | length > 0)
       when: comware_apply_method == 'merge'
 
     - name: comware | prove the switch is still reachable
@@ -128,10 +178,14 @@
 
     # Deliberately inside the block: if the device did not converge, the rescue
     # below leaves the safety net armed and it rolls the switch back.
+    # Compared against the steady-state render: the device prints the armed
+    # schedule in its own format (a computed time, user-role lines), and an
+    # unmanaged block is not drift, so it cannot fail a good apply.
     - name: comware | confirm the device now matches the repo
       ansible.builtin.import_tasks: verify.yml
       vars:
-        comware_safety_net: true     # the armed config is exactly what we rendered
+        comware_safety_net: false
+        comware_fail_on_drift: true
 
   rescue:
     - name: comware | the apply did not converge - leave the rollback armed
@@ -139,7 +193,7 @@
         msg: >-
           {{ inventory_hostname }} did not converge, so the SAFETY-NET job has
           been left armed: the switch reboots to the configuration saved at the
-          start of this run, within {{ comware_safety_net_delay }} of the apply.
+          start of this run, {{ comware_safety_net_delay }} after it was armed.
           Do nothing and it rolls back. To keep what is on the device instead,
           get to it now and run `undo scheduler schedule
           {{ comware_safety_net_schedule }}` in system-view. Rendered config:

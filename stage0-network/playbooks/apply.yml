@@ -21,6 +21,10 @@
   hosts: switches
   connection: local
   gather_facts: false
+  # A failed switch apply leaves the SAFETY-NET reboot pending. Stop the whole
+  # run rather than go on to reconfigure the router through a switch that is
+  # about to reboot.
+  any_errors_fatal: true
   tasks:
     - name: comware apply
       ansible.builtin.include_role:
@@ -32,7 +36,7 @@
   connection: local
   gather_facts: false
   module_defaults:
-    group/ansibleguy.opnsense.all:
+    group/oxlorg.opnsense.all:
       firewall: "{{ ansible_host }}"
       api_key: "{{ opnsense_api_key }}"
       api_secret: "{{ opnsense_api_secret }}"

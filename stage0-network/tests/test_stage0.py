@@ -124,7 +124,8 @@ for needed in [
     "rule 40 permit tcp destination 10.100.10.10 0 destination-port eq 8081",
     "rule 50 permit tcp destination 10.100.10.41 0 destination-port eq 9221",
     "rule 60 permit tcp destination 10.100.10.40 0 destination-port eq 443",
-    "rule 70 deny ip destination 10.100.10.0 0.0.0.255",
+    "rule 70 permit tcp destination 10.100.10.0 0.0.0.255 established",
+    "rule 80 deny ip destination 10.100.10.0 0.0.0.255",
     "rule 1000 permit ip",
 ]:
     check(f" {needed}" in config, f"ACL contains: {needed}")
@@ -158,12 +159,12 @@ check(config.isascii(), "the rendered config is pure ASCII")
 check(not comware.has_drift(comware.drift(config, config)), "identical configs show no drift")
 
 hand_edited = config.replace(
-    " rule 70 deny ip destination 10.100.10.0 0.0.0.255",
-    " rule 70 permit ip destination 10.100.10.0 0.0.0.255",
+    " rule 80 deny ip destination 10.100.10.0 0.0.0.255",
+    " rule 80 permit ip destination 10.100.10.0 0.0.0.255",
 )
 report = comware.drift(hand_edited, config)
 check(
-    any("rule 70 deny" in line for _, line in report["missing_lines"]),
+    any("rule 80 deny" in line for _, line in report["missing_lines"]),
     "a rule changed by hand on the device is reported as drift",
 )
 check(
@@ -181,6 +182,58 @@ check(
         comware.drift(config + "\n#\nsflow agent ip 10.100.10.2\n#\n", config, strict=True)
     ),
     "--strict reports unmanaged configuration too",
+)
+
+# A real device prints several global settings in one `#` section, and in its
+# own order. Each is its own setting, not the body of the line above it.
+device_globals = config.replace(
+    " ssh server enable\n scp server enable\n",
+    " scp server enable\n sftp server enable\n ssh server enable\n",
+)
+check(
+    not comware.has_drift(comware.drift(device_globals, config)),
+    "global settings grouped differently on the device are not drift",
+)
+check(
+    comware.parse(" lldp global enable\n dhcp enable\n#\n")
+    == {"lldp global enable": [], "dhcp enable": []},
+    "consecutive global settings parse as separate blocks",
+)
+
+with_defaults = config.replace(
+    "interface GigabitEthernet1/0/1\n",
+    "interface GigabitEthernet1/0/1\n port link-mode bridge\n",
+)
+check(
+    comware.has_drift(comware.drift(with_defaults, config)),
+    "an unexpected line inside a managed block is drift",
+)
+check(
+    not comware.has_drift(
+        comware.drift(with_defaults, config, ignore=[r"^port link-mode bridge$"])
+    ),
+    "a device default listed in comware_drift_ignore is not drift",
+)
+
+# --- applying ---------------------------------------------------------------
+
+armed = render.render(render.load_context({"comware_safety_net": True}))
+script = comware.merge_script(armed)
+lines = script.splitlines()
+check(lines[0] == "system-view" and lines[-1] == "quit", "the merge script enters and leaves system view")
+check("#" not in lines, "the merge script holds no `#` lines")
+check(
+    lines[lines.index("interface Vlan-interface20") - 1] == "system-view",
+    "every block in the merge script starts from system view",
+)
+check(
+    comware.cli_errors("vlan 20\n % Unrecognized command found at '^' position.\n")
+    == ["% Unrecognized command found at '^' position."],
+    "a line Comware rejects is caught, even though it never says Error",
+)
+check(
+    comware.cli_errors("%Nov 29 14:00:00:000 2026 sw-core SHELL/5/SHELL_LOGIN: admin logged in\n") == [],
+    "a log message is not mistaken for a rejected line",
 )
 
 # --- helpers ----------------------------------------------------------------

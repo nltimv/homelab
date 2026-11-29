@@ -43,13 +43,16 @@ def main() -> int:
     args = parser.parse_args()
 
     running = pathlib.Path(args.running).read_text()
+    context = render.load_context({"comware_safety_net": False})
     rendered = (
         pathlib.Path(args.rendered).read_text()
         if args.rendered
-        else render.render(render.load_context({"comware_safety_net": False}))
+        else render.render(context)
     )
 
-    report = comware.drift(running, rendered, strict=args.strict)
+    report = comware.drift(
+        running, rendered, strict=args.strict, ignore=context["comware_drift_ignore"]
+    )
     print(comware.format_drift(report))
     return 1 if comware.has_drift(report) else 0
 

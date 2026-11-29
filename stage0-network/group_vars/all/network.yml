@@ -136,6 +136,10 @@ policy:
     to: mgmt
     action: deny
     comment: "Servers may not reach infrastructure, except the four paths the cluster genuinely needs"
+    # mgmt is the higher tier and initiates downward: the runner drives talosctl
+    # and kubectl against VLAN 20, the PVE host mounts the nas LXC. Without
+    # this, those connections open and their replies are dropped here.
+    allow_established: true
     except:
       - { host: pve,     proto: tcp, port: 8006, comment: "Proxmox API - Proxmox CSI, plan 7.4" }
       - { host: netcore, proto: udp, port: 53,   comment: "PowerDNS - plan 4.6" }

@@ -5,7 +5,7 @@
 # the default route like any other unknown destination.
 
 - name: opnsense | WireGuard instance
-  ansibleguy.opnsense.wireguard_server:
+  oxlorg.opnsense.wireguard_server:
     name: "{{ opnsense_wireguard_instance }}"
     allowed_ips: ["{{ vpn.subnet }}"]
     port: "{{ vpn.listen_port }}"
@@ -14,7 +14,7 @@
   notify: opnsense object changed
 
 - name: opnsense | WireGuard peers
-  ansibleguy.opnsense.wireguard_peer:
+  oxlorg.opnsense.wireguard_peer:
     name: "{{ item.name }}"
     public_key: "{{ item.public_key }}"
     allowed_ips: "{{ item.allowed_ips }}"

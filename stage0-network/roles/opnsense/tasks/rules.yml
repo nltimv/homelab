@@ -7,7 +7,7 @@
 # interface on the router.
 
 - name: opnsense | permit {{ item.vlan }} to the internet
-  ansibleguy.opnsense.rule:
+  oxlorg.opnsense.rule:
     interface: "{{ opnsense_transit_interface }}"
     direction: in
     action: "{{ 'pass' if item.action == 'permit' else 'block' }}"
@@ -18,6 +18,9 @@
     destination_net: any
     sequence: "{{ opnsense_rule_sequence_base + (loop_index * 10) }}"
     description: "{{ opnsense_marker }} - {{ item.vlan }} egress"
+    # The description is unique per rule and survives a resequence; matching
+    # on it means a changed sequence updates the rule instead of adding one.
+    match_fields: [description]
     state: present
     enabled: true
   loop: "{{ internet_egress }}"
@@ -30,7 +33,7 @@
 # 10.100.0.0/16, not from the transit subnet, so a rule scoped to the /30
 # would match nothing at all (§4.4).
 - name: opnsense | permit the supernet inbound on the transit interface
-  ansibleguy.opnsense.rule:
+  oxlorg.opnsense.rule:
     interface: "{{ opnsense_transit_interface }}"
     direction: in
     action: pass
@@ -41,12 +44,15 @@
     destination_net: any
     sequence: "{{ opnsense_rule_sequence_base + 900 }}"
     description: "{{ opnsense_marker }} - supernet, not just the /30"
+    # The description is unique per rule and survives a resequence; matching
+    # on it means a changed sequence updates the rule instead of adding one.
+    match_fields: [description]
     state: present
     enabled: true
   notify: opnsense object changed
 
 - name: opnsense | permit WireGuard on the WAN
-  ansibleguy.opnsense.rule:
+  oxlorg.opnsense.rule:
     interface: "{{ opnsense_wan_interface }}"
     direction: in
     action: pass
@@ -58,6 +64,9 @@
     destination_port: "{{ vpn.listen_port }}"
     sequence: "{{ opnsense_rule_sequence_base + 950 }}"
     description: "{{ opnsense_marker }} - WireGuard (§4.6)"
+    # The description is unique per rule and survives a resequence; matching
+    # on it means a changed sequence updates the rule instead of adding one.
+    match_fields: [description]
     state: present
     enabled: true
   notify: opnsense object changed

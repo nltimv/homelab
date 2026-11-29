@@ -27,7 +27,7 @@
   vars:
     opnsense_verify_mode: true
   module_defaults:
-    group/ansibleguy.opnsense.all:
+    group/oxlorg.opnsense.all:
       firewall: "{{ ansible_host }}"
       api_key: "{{ opnsense_api_key }}"
       api_secret: "{{ opnsense_api_secret }}"

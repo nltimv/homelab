@@ -4,7 +4,7 @@
 # from the internet side of the house (§4.4).
 
 - name: opnsense | alias for the homelab supernet
-  ansibleguy.opnsense.alias:
+  oxlorg.opnsense.alias:
     name: "{{ opnsense_supernet_alias }}"
     type: network
     content: ["{{ supernet }}"]
@@ -13,9 +13,12 @@
   notify: opnsense object changed
 
 - name: opnsense | static route {{ supernet }} via the switch
-  ansibleguy.opnsense.route:
+  oxlorg.opnsense.route:
     network: "{{ supernet }}"
     gateway: "{{ opnsense_transit_gateway }}"
     description: "{{ opnsense_marker }} - every VLAN lives behind the switch"
+    # Match on the prefix alone, so the route created by hand during the
+    # bootstrap is adopted rather than duplicated next to a second gateway.
+    match_fields: [network]
     state: present
   notify: opnsense object changed
