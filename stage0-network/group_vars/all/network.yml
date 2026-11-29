@@ -175,24 +175,24 @@ internet_egress:
   # - { vlan: iot,   action: permit }   # internet yes, internal no (see policy)
 
 # -----------------------------------------------------------------------------
-# Physical port map (§4.3). Exactly one trunk in the whole estate.
-# TODO: confirm the port numbers against how the estate is actually patched.
+# Physical port map (§4.3), as the estate is actually patched. Exactly one
+# trunk in the whole estate.
 # -----------------------------------------------------------------------------
 ports:
-  - name: GigabitEthernet1/0/1
+  - name: GigabitEthernet1/0/15
     description: "OPNsense LAN"
     type: access
     vlan: 99
-  - name: GigabitEthernet1/0/2
+  - name: GigabitEthernet1/0/47
     description: "R640 iDRAC"
     type: access
     vlan: 10
-  - name: Ten-GigabitEthernet1/0/49
+  - name: Ten-GigabitEthernet1/0/50
     description: "R640 Proxmox"
     type: trunk
     pvid: 10
     permit: [10, 20, 50]     # 50 pre-permitted so enabling IoT needs no port change
-  - name: Ten-GigabitEthernet1/0/51
+  - name: Ten-GigabitEthernet1/0/49
     description: "living-room switch (unmanaged)"
     type: access
     vlan: 40

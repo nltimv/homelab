@@ -201,8 +201,8 @@ check(
 )
 
 with_defaults = config.replace(
-    "interface GigabitEthernet1/0/1\n",
-    "interface GigabitEthernet1/0/1\n port link-mode bridge\n",
+    "interface GigabitEthernet1/0/15\n",
+    "interface GigabitEthernet1/0/15\n port link-mode bridge\n",
 )
 check(
     comware.has_drift(comware.drift(with_defaults, config)),
