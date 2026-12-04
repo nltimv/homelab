@@ -48,10 +48,10 @@ comware_global_lines:
   - stp global enable
   - ip https enable             # the web interface, for the users allowed https
   - ssh user admin service-type stelnet authentication-type password
-  # Key or password. Safe only because nltimv has a password (set at the console,
-  # never rendered): with none, `any` lets any key in via an empty password.
+  # Key or password; nltimv's password is set at the console, never rendered.
+  # The key check needs R3507P18 + hot patch HS01 (display install active):
+  # 3506P06 accepted any public key for this user.
   - ssh user nltimv service-type all authentication-type any assign publickey nltimv
-  - ssh server acl 2000          # who may reach SSH at all; see acl basic 2000
   - ntp-service source Vlan-interface10
   - password-control enable
   - password-control login-attempt 3 exceed unlock
@@ -67,13 +67,6 @@ comware_extra_lines:
   - "   6D6926B3FF9BAB972CA746960767E8F5BF"
   - " public-key-code end"
   - " peer-public-key end"
-  # SSH is reachable only from the management VLAN and the admin laptop.
-  # Defence in depth: 3506P06 accepted any public key for nltimv; fixed by
-  # R3507P18 + hot patch HS01, which must stay installed (display install active).
-  - acl basic 2000
-  - " description ssh-admin"
-  - " rule 0 permit source 10.100.10.0 0.0.0.255"
-  - " rule 5 permit source 10.100.40.123 0"
 
 # ACL numbering: advanced ACLs live in 3000-3999, so VLAN 20 -> 3020 (§4.5).
 acl_base: 3000
