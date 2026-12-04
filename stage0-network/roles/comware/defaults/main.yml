@@ -124,6 +124,8 @@ comware_ssh_base_argv:
   - StrictHostKeyChecking=accept-new
   - -o
   - ConnectTimeout=10
+  - -o
+  - BatchMode=yes               # fail fast instead of waiting at a password prompt
 # Comware only speaks the legacy scp protocol, which OpenSSH >= 9 no longer uses
 # by default; -O puts it back. Drop it if your scp does not know the flag.
 comware_scp_base_argv:
@@ -131,6 +133,8 @@ comware_scp_base_argv:
   - -O
   - -o
   - StrictHostKeyChecking=accept-new
+  - -o
+  - BatchMode=yes
 
 # Where rendered artefacts land. Nothing here is committed (see .gitignore).
 comware_rendered_path: "{{ comware_build_dir }}/{{ inventory_hostname }}.cfg"
