@@ -119,7 +119,7 @@ comware_ssh_user: "{{ vault_comware_ssh_user | default('nltimv') }}"
 comware_ssh_port: 22
 comware_ssh_base_argv:
   - ssh
-  - -T                          # no pty: this is what stops Comware paginating
+  - -T                          # no pty; paging is off via `screen-length 0` on line vty
   - -o
   - StrictHostKeyChecking=accept-new
   - -o

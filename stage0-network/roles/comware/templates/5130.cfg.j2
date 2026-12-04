@@ -172,9 +172,12 @@ local-user {{ user.name }} class manage
  authorization-attribute user-role {{ user.role }}
 #
 {% endfor %}
+{# screen-length 0: Comware pages remote output even without a pty, and the
+   playbooks read `display current-configuration` over a non-interactive ssh. #}
 line vty 0 63
  authentication-mode scheme
  user-role {{ comware_vty_user_role }}
+ screen-length 0
 #
 {% if comware_ntp_servers %}
  ntp-service enable
