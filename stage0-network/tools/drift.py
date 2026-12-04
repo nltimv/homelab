@@ -42,7 +42,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    running = pathlib.Path(args.running).read_text()
+    running = pathlib.Path(args.running).read_bytes().decode(errors="replace")  # keep \r; parse() handles it
     context = render.load_context({"comware_safety_net": False})
     rendered = (
         pathlib.Path(args.rendered).read_text()

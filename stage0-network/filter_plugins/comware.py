@@ -36,6 +36,13 @@ def _norm(line: str) -> str:
     return _WS.sub(" ", line.strip())
 
 
+def _lines(text: str) -> List[str]:
+    """Split device output into lines. Over ssh, Comware ends lines with
+    `\r\r\n`; a plain splitlines() reads that as a blank line after every
+    line, and a blank line closes the current block."""
+    return text.replace("\r", "").split("\n")
+
+
 def parse(text: str) -> Dict[str, List[str]]:
     """Config text -> {block header: [body lines]}. Single-line blocks map to []."""
     blocks: Dict[str, List[str]] = {}
@@ -44,7 +51,7 @@ def parse(text: str) -> Dict[str, List[str]]:
     # next indented line is another global, not its body.
     current: str | None = None
 
-    for raw in text.splitlines():
+    for raw in _lines(text):
         if not raw.strip() or raw.strip() == "#":
             current = None
             continue
@@ -159,7 +166,7 @@ def _chunks(text: str) -> List[Tuple[str, List[str]]]:
     chunks: List[Tuple[str, List[str]]] = []
     current: List[str] | None = None
 
-    for raw in text.splitlines():
+    for raw in _lines(text):
         stripped = raw.strip()
         if not stripped or stripped == "#":
             current = None

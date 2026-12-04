@@ -236,6 +236,10 @@ check(
     == {"lldp global enable": [], "dhcp enable": []},
     "consecutive global settings parse as separate blocks",
 )
+check(
+    not comware.has_drift(comware.drift(config.replace("\n", "\r\r\n"), config)),
+    "device output over ssh (lines ending \\r\\r\\n) parses like the rendered file",
+)
 
 with_defaults = config.replace(
     "interface GigabitEthernet1/0/48\n",
