@@ -48,8 +48,9 @@ comware_global_lines:
   - stp global enable
   - ip https enable             # the web interface, for the users allowed https
   - ssh user admin service-type stelnet authentication-type password
-  # publickey only: `any` lets a failed key fall through to the password path.
-  - ssh user nltimv service-type all authentication-type publickey assign publickey nltimv
+  # Key or password. Safe only because nltimv has a password (set at the console,
+  # never rendered): with none, `any` lets any key in via an empty password.
+  - ssh user nltimv service-type all authentication-type any assign publickey nltimv
   - ntp-service source Vlan-interface10
   - password-control enable
   - password-control login-attempt 3 exceed unlock
