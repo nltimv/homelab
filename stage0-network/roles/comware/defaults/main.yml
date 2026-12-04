@@ -24,7 +24,10 @@ comware_users:
     role: network-admin
 
 comware_vty_user_role: network-admin
-comware_ntp_servers: []         # NTP is in comware_global_lines below
+# OPNsense runs an NTP server; syncing from it keeps the switch's clock off the
+# internet pool and out of the NAT path. Sourced from VLAN 10 (global lines).
+comware_ntp_servers:
+  - "{{ infra_hosts.opnsense.ip }}"
 
 # Verbatim escape hatches, rendered as-is. `global` lines go near the top (they
 # are indented one space, like Comware's own top-level settings); `extra` lines
@@ -46,12 +49,7 @@ comware_global_lines:
   - ip https enable             # the web interface, for the users allowed https
   - ssh user admin service-type stelnet authentication-type password
   - ssh user nltimv service-type all authentication-type any assign publickey nltimv
-  - ntp-service enable
   - ntp-service source Vlan-interface10
-  - ntp-service unicast-server 0.nl.pool.ntp.org
-  - ntp-service unicast-server 1.nl.pool.ntp.org
-  - ntp-service unicast-server 2.nl.pool.ntp.org
-  - ntp-service unicast-server 3.nl.pool.ntp.org
   - password-control enable
   - password-control login-attempt 3 exceed unlock
   - password-control update-interval 0
