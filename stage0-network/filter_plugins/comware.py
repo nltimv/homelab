@@ -150,29 +150,54 @@ def cli_errors(output: str) -> List[str]:
     return [line.strip() for line in output.splitlines() if _CLI_ERROR.match(line)]
 
 
-def merge_script(rendered: str) -> str:
+def _chunks(text: str) -> List[Tuple[str, List[str]]]:
+    """Config text -> [(block header, its raw lines)], in file order.
+
+    The same block model as parse(), but keeping each block's lines exactly as
+    written, `undo` lines included, so they can be typed at the CLI.
+    """
+    chunks: List[Tuple[str, List[str]]] = []
+    current: List[str] | None = None
+
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped == "#":
+            current = None
+            continue
+        if stripped == "return":
+            continue
+        indented = raw[:1] in (" ", "\t")
+        if indented and current is not None:
+            current.append(stripped)
+        else:
+            current = [stripped]
+            chunks.append((_norm(raw), current))
+            if indented:
+                current = None  # a global setting has no body
+    return chunks
+
+
+def merge_script(rendered: str, running: str | None = None) -> str:
     """Turn a rendered config file into something that can be typed at the CLI.
 
     A config file relies on `#` to close a block; the CLI does not, and a
-    global setting typed while still inside `interface ...` is rejected. So each
-    separator becomes `return` + `system-view`, which gets back to system view
-    from any depth. `return` at the end of the file is dropped for the same
-    reason, and the session ends in user view.
+    global setting typed while still inside `interface ...` is rejected. So
+    every block starts with `system-view` and ends with `return`.
+
+    Given the running config, only blocks that differ from it are sent: the
+    fewer lines typed into a live switch, the fewer that can go wrong, and
+    blocks such as an SSH public key are never re-entered unchanged.
     """
-    out = ["system-view"]
-    for raw in rendered.splitlines():
-        line = raw.rstrip()
-        if not line.strip() or line.strip() == "return":
-            continue
-        if line.strip() == "#":
-            if out[-1] != "system-view":
-                out += ["return", "system-view"]
-            continue
-        out.append(line.strip())
-    if out[-1] == "system-view":
-        out.pop()
-    else:
-        out.append("return")
+    run = parse(running) if running is not None else None
+    ren = parse(rendered)
+
+    out: List[str] = []
+    for header, lines in _chunks(rendered):
+        if run is not None and header in run:
+            want = ren.get(header, [])
+            if all(line in run[header] for line in want):
+                continue
+        out += ["system-view"] + lines + ["return"]
     out.append("quit")
     return "\n".join(out) + "\n"
 

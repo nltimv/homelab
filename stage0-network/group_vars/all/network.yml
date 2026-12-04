@@ -188,8 +188,9 @@ internet_egress:
 # `port_groups` gives every 1 GbE port a fixed VLAN, so the switch can be
 # labelled and a new device only needs the right block of ports. Ports not in a
 # group stay in the quarantine VLAN (41-46 are kept free for future trunks).
-# `ports` names the cabled devices; one inside a group must use the group's
-# VLAN, so the label on the switch never lies.
+# `ports` is for ports that differ from a plain group port: the 10G uplinks,
+# and any group port that needs its own description. One inside a group must
+# use the group's VLAN, so the label on the switch never lies.
 # -----------------------------------------------------------------------------
 port_group_prefix: GigabitEthernet1/0/
 port_groups:
@@ -201,20 +202,12 @@ port_groups:
   - { first: 47, last: 48, vlan: 99, description: "transit" }
 
 ports:
-  - name: GigabitEthernet1/0/48
-    description: "OPNsense LAN"
-    type: access
-    vlan: 99
-  - name: GigabitEthernet1/0/1
-    description: "R640 iDRAC"
-    type: access
-    vlan: 10
   - name: Ten-GigabitEthernet1/0/50
     description: "R640 Proxmox"
     type: trunk
     pvid: 10
     permit: [10, 20, 50]     # 50 pre-permitted so enabling IoT needs no port change
   - name: Ten-GigabitEthernet1/0/49
-    description: "living-room switch (unmanaged)"
+    description: "living-room switch"
     type: access
     vlan: 40

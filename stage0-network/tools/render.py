@@ -34,8 +34,6 @@ TEMPLATE = "5130.cfg.j2"
 # something in their place; anything that reaches the device comes from the
 # real vault, never from here.
 PLACEHOLDERS = {
-    "vault_comware_admin_password_hash": "hash $h$6$PLACEHOLDER",
-    "vault_comware_nltimv_password_hash": "hash $h$6$PLACEHOLDER",
     "vault_comware_ssh_user": "nltimv",
 }
 

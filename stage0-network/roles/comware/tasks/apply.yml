@@ -138,7 +138,8 @@
     - name: comware | merge the configuration through the CLI
       ansible.builtin.command:
         argv: "{{ comware_ssh_argv }}"
-        stdin: "{{ comware_rendered_config | comware_merge_script }}"
+        # Only the blocks that differ from the running config fetched above.
+        stdin: "{{ comware_rendered_config | comware_merge_script(comware_running.stdout) }}"
       delegate_to: localhost
       register: comware_merge
       changed_when: true

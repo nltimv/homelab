@@ -73,6 +73,7 @@ def mutate(**changes):
 check(validate_model(copy.deepcopy(MODEL)), "the committed network.yml validates")
 
 servers = next(i for i, v in enumerate(MODEL["vlans"]) if v["name"] == "servers")
+trunk = next(i for i, p in enumerate(MODEL["ports"]) if p["type"] == "trunk")
 
 check(
     not validate_model(mutate(**{f"vlans.{servers}.svi": "10.100.99.9"})),
@@ -103,13 +104,17 @@ check(
     "a policy rule sourced from a trusted tier is rejected",
 )
 check(
-    not validate_model(mutate(**{"ports.2.pvid": 40})),
+    not validate_model(mutate(**{f"ports.{trunk}.pvid": 40})),
     "a trunk whose PVID is not in its permit list is rejected",
 )
-idrac_port = next(i for i, p in enumerate(MODEL["ports"]) if p["description"] == "R640 iDRAC")
+IDRAC = {"name": "GigabitEthernet1/0/1", "description": "R640 iDRAC", "type": "access", "vlan": 10}
+with_idrac = copy.deepcopy(MODEL)
+with_idrac["ports"].append(dict(IDRAC))
+check(validate_model(with_idrac), "a named port inside a group, in the group's VLAN, is accepted")
+with_idrac["ports"][-1]["vlan"] = 40
 check(
-    not validate_model(mutate(**{f"ports.{idrac_port}.vlan": 40})),
-    "a cabled port that contradicts its port group's VLAN is rejected",
+    not validate_model(with_idrac),
+    "a named port that contradicts its port group's VLAN is rejected",
 )
 check(
     not validate_model(mutate(**{"port_groups.1.first": 5})),
@@ -167,11 +172,15 @@ check(
     "interface GigabitEthernet1/0/44\n" not in config,
     "ports outside every group stay unconfigured, in the quarantine VLAN",
 )
-check(
-    config.count("interface GigabitEthernet1/0/1\n") == 1
-    and "interface GigabitEthernet1/0/1\n description R640 iDRAC\n" in config,
-    "a cabled port inside a group is rendered once, with its own description",
+named = render.render(
+    render.load_context({"comware_safety_net": False, "ports": MODEL["ports"] + [IDRAC]})
 )
+check(
+    named.count("interface GigabitEthernet1/0/1\n") == 1
+    and "interface GigabitEthernet1/0/1\n description R640 iDRAC\n" in named,
+    "a named port inside a group is rendered once, with its own description",
+)
+check(" password " not in config, "no password is rendered: password-control keeps them off the config")
 check("vlan 60\n name guest\n" in config, "reserved VLANs exist at layer 2")
 check("Vlan-interface60" not in config, "reserved VLANs get no SVI")
 check("scheduler schedule" not in config, "the safety net is not in the steady-state config")
@@ -262,6 +271,24 @@ check(
 check(
     comware.cli_errors("%Nov 29 14:00:00:000 2026 sw-core SHELL/5/SHELL_LOGIN: admin logged in\n") == [],
     "a log message is not mistaken for a rejected line",
+)
+
+# Merge sends only what differs, so an apply onto a converged switch types
+# nothing, and a changed ACL sends that ACL and nothing else.
+check(
+    comware.merge_script(config, config).strip() == "quit",
+    "merging onto a switch that already matches sends no configuration",
+)
+drifted = config.replace(" rule 80 deny ip", " rule 80 permit ip")
+partial = comware.merge_script(config, drifted)
+check(
+    "acl advanced 3020" in partial and "interface Vlan-interface10" not in partial,
+    "merging sends only the blocks that differ",
+)
+trunk_less = config.replace(" port link-type trunk\n", "")
+check(
+    "undo port trunk permit vlan 1" in comware.merge_script(config, trunk_less),
+    "a block that is sent keeps its undo lines",
 )
 
 # --- helpers ----------------------------------------------------------------

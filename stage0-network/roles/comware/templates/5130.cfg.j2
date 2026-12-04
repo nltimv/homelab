@@ -165,7 +165,9 @@ interface {{ pr.prefix }}{{ index }}
 #
 {% for user in comware_users %}
 local-user {{ user.name }} class manage
+{% if user.password | default('') %}
  password {{ user.password }}
+{% endif %}
  service-type {{ user.service_type }}
  authorization-attribute user-role {{ user.role }}
 #

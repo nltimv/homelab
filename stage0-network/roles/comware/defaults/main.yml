@@ -7,25 +7,24 @@
 # ---------------------------------------------------------------------------
 comware_sysname: sw-core
 
-# Accounts. `password` is written verbatim, so use the *hashed* form exactly as
-# `display current-configuration` shows it (`hash $h$6$...`) — a plaintext
-# `simple ...` password would both drift on every verify and put a credential
-# in the rendered file. The value itself comes from the private secrets repo.
+# Accounts. No passwords here: with `password-control enable` the switch keeps
+# local-user passwords out of the configuration entirely, so they are set at
+# the console and never rendered, compared or overwritten. (An optional
+# `password:` key is still rendered verbatim, for a switch without
+# password-control.)
 comware_users:
   - name: admin
-    password: "{{ vault_comware_admin_password_hash }}"
     # https keeps the web interface; Comware prints the types in this order.
     service_type: https ssh terminal
     role: network-admin
   # The login apply.yml uses (vault_comware_ssh_user), authenticated by SSH key.
   # It must be listed here, or `configuration replace` would delete it.
   - name: nltimv
-    password: "{{ vault_comware_nltimv_password_hash }}"
     service_type: ssh terminal
     role: network-admin
 
 comware_vty_user_role: network-admin
-comware_ntp_servers: []
+comware_ntp_servers: []         # NTP is in comware_global_lines below
 
 # Verbatim escape hatches, rendered as-is. `global` lines go near the top (they
 # are indented one space, like Comware's own top-level settings); `extra` lines
@@ -33,8 +32,40 @@ comware_ntp_servers: []
 # This is where anything the model does not cover belongs — SSH public keys,
 # STP tuning, SNMP, logging hosts. See README "Adopting an existing switch".
 comware_global_lines:
+  - clock timezone Amsterdam add 01:00:00
+  - clock summer-time FDT 02:00:00 March last Sunday 02:00:00 October last Sunday 01:00:00
+  - clock protocol ntp
+  - irf mac-address persistent timer
+  - irf auto-update enable
+  - irf member 1 priority 1
+  - dns server 1.1.1.1
+  - dns server 1.0.0.1
+  - lldp global enable
+  - password-recovery enable
+  - stp global enable
   - ip https enable             # the web interface, for the users allowed https
-comware_extra_lines: []
+  - ssh user admin service-type stelnet authentication-type password
+  - ssh user nltimv service-type all authentication-type any assign publickey nltimv
+  - ntp-service enable
+  - ntp-service source Vlan-interface10
+  - ntp-service unicast-server 0.nl.pool.ntp.org
+  - ntp-service unicast-server 1.nl.pool.ntp.org
+  - ntp-service unicast-server 2.nl.pool.ntp.org
+  - ntp-service unicast-server 3.nl.pool.ntp.org
+  - password-control enable
+  - password-control login-attempt 3 exceed unlock
+  - password-control update-interval 0
+  - password-control login idle-time 0
+# The SSH key nltimv logs in with. A public key, so not secret; without it
+# here, `configuration replace` would delete it and lock Ansible out.
+comware_extra_lines:
+  - public-key peer nltimv
+  - " public-key-code begin"
+  - "   3059301306072A8648CE3D020106082A8648CE3D03010703420004119C3CFCDAAB364221B4"
+  - "   813617A48A4C9618132A1399DC503272636540352AB609DB75EE936AF84FEE0B99C1827D97"
+  - "   6D6926B3FF9BAB972CA746960767E8F5BF"
+  - " public-key-code end"
+  - " peer-public-key end"
 
 # ACL numbering: advanced ACLs live in 3000-3999, so VLAN 20 -> 3020 (§4.5).
 acl_base: 3000
