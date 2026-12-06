@@ -65,7 +65,7 @@
 
 - name: comware | save the running configuration as the safety net's rollback target
   ansible.builtin.command:
-    argv: "{{ comware_ssh_argv }}"
+    argv: "{{ comware_shell_argv }}"
     stdin: |
       save force
       quit
@@ -74,7 +74,7 @@
 
 - name: comware | arm the safety net before anything risky is sent
   ansible.builtin.command:
-    argv: "{{ comware_ssh_argv }}"
+    argv: "{{ comware_shell_argv }}"
     stdin: |
       system-view
       scheduler job {{ comware_safety_net_job }}
@@ -118,7 +118,7 @@
 
     - name: comware | configuration replace (the device diffs and applies the delta)
       ansible.builtin.command:
-        argv: "{{ comware_ssh_argv }}"
+        argv: "{{ comware_shell_argv }}"
         stdin: |
           system-view
           configuration replace file {{ comware_remote_config_path }}
@@ -137,7 +137,7 @@
     # and the fallback if `configuration replace file` is not on this firmware.
     - name: comware | merge the configuration through the CLI
       ansible.builtin.command:
-        argv: "{{ comware_ssh_argv }}"
+        argv: "{{ comware_shell_argv }}"
         # Only the blocks that differ from the running config fetched above.
         stdin: "{{ comware_rendered_config | comware_merge_script(comware_running.stdout) }}"
       delegate_to: localhost
@@ -203,7 +203,7 @@
 
 - name: comware | disarm the safety net and save
   ansible.builtin.command:
-    argv: "{{ comware_ssh_argv }}"
+    argv: "{{ comware_shell_argv }}"
     stdin: |
       system-view
       undo scheduler schedule {{ comware_safety_net_schedule }}

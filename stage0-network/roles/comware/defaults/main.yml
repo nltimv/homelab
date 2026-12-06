@@ -119,7 +119,7 @@ comware_ssh_user: "{{ vault_comware_ssh_user | default('nltimv') }}"
 comware_ssh_port: 22
 comware_ssh_base_argv:
   - ssh
-  - -T                          # no pty; paging is off via `screen-length 0` on line vty
+  - -T                          # no pty, for single commands; see comware_shell_argv
   - -o
   - StrictHostKeyChecking=accept-new
   - -o
@@ -161,6 +161,14 @@ comware_skip_pause: false
 comware_ssh_argv: >-
   {{ comware_ssh_base_argv + ['-p', comware_ssh_port | string,
                               comware_ssh_user ~ '@' ~ ansible_host] }}
+# For the steps that type a sequence of commands (save, safety net, merge,
+# disarm). Comware closes a session without a terminal that has no command
+# (exit 1, no output), so these force one with -tt and type into it like a
+# person at the console; `screen-length 0` on the vty keeps it from paging.
+comware_shell_argv: >-
+  {{ (comware_ssh_base_argv | reject('equalto', '-T') | list)
+     + ['-tt', '-p', comware_ssh_port | string,
+        comware_ssh_user ~ '@' ~ ansible_host] }}
 comware_scp_argv: >-
   {{ comware_scp_base_argv + ['-P', comware_ssh_port | string] }}
 
