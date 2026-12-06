@@ -78,7 +78,7 @@ comware_acl_comments: true    # render `rule N comment ...` — self-documenting
 # that have them or every verify reports drift. Flip a mapping out if your
 # firmware prints the number instead.
 comware_tcp_port_names:
-  53: domain
+  53: dns                     # 3507P18 prints dns for TCP too, not domain
   80: www
 comware_udp_port_names:
   53: dns
