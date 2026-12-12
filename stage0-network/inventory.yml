@@ -19,3 +19,6 @@ all:
           hosts:
             opnsense:
               ansible_host: "{{ infra_hosts.opnsense.ip }}"
+              # The name on the GUI's Let's Encrypt certificate; the API is
+              # called by this name so the certificate verifies.
+              opnsense_api_host: router.nltimv.net

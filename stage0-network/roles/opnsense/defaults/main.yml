@@ -13,7 +13,12 @@
 
 # API endpoint and credentials. The key/secret pair comes from the private
 # secrets repo; it needs no more than the pages this role writes to.
-opnsense_url: "https://{{ ansible_host }}"
+# The API is reached by name, not by ansible_host (the IP): the GUI's
+# certificate is issued for the name, and verification checks it. The name
+# must resolve to the router's inside address from the workstation (an
+# Unbound host override), or the request goes to the WAN side.
+opnsense_api_host: "{{ ansible_host }}"
+opnsense_url: "https://{{ opnsense_api_host }}"
 opnsense_api_key: "{{ vault_opnsense_api_key }}"
 opnsense_api_secret: "{{ vault_opnsense_api_secret }}"
 opnsense_ssl_verify: true
