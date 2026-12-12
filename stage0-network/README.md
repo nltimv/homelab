@@ -75,7 +75,11 @@ The vault supplies `vault_comware_ssh_user`, `vault_comware_ssh_private_key`,
 playbooks load it into an `ssh-agent` that exists only for the run and stops
 when the play ends; ssh runs with `-F none` and only that agent's key, so
 nothing in `~/.ssh` (keys, `config`, the desktop agent) is used to log in.
-`~/.ssh/known_hosts` still pins the switch's host key.
+The switch's host key is pinned the same way: `comware_ssh_host_key` in
+`inventory.yml` is the only key ssh accepts for it, and `~/.ssh/known_hosts`
+is not read. After regenerating the switch's host key, update it from
+`ssh-keyscan -t ecdsa 10.100.10.2` (minus the leading address), checked
+against `display public-key local ecdsa public` at the console.
 
 Switch passwords are not in the vault: with
 `password-control` on, the switch keeps them out of its configuration, so they

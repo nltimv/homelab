@@ -125,9 +125,21 @@ comware_ssh_port: 22
 # ~/.ssh/id_* or keys from the desktop's agent.
 comware_ssh_private_key: "{{ vault_comware_ssh_private_key }}"
 comware_agent_key_lifetime: 3600   # seconds; the key leaves the agent even if a run is killed
+#
+# The switch's host key is pinned the same way: credentials.yml writes
+# comware_ssh_host_key (inventory.yml) to a known_hosts file of the run's own,
+# and ssh refuses any other key, so ~/.ssh/known_hosts plays no part either.
 comware_ssh_credential_opts:
   - -F
   - none
+  - -o
+  - StrictHostKeyChecking=yes
+  - -o
+  - "UserKnownHostsFile={{ comware_known_hosts }}"
+  - -o
+  - GlobalKnownHostsFile=/dev/null
+  - -o
+  - "HostKeyAlgorithms={{ comware_ssh_host_key.split()[0] }}"
   - -o
   - "IdentityAgent={{ comware_agent_sock }}"
   - -o
@@ -138,7 +150,6 @@ comware_ssh_credential_opts:
 # fast instead of waiting at a password prompt.
 comware_ssh_base_argv: >-
   {{ ['ssh', '-T',
-      '-o', 'StrictHostKeyChecking=accept-new',
       '-o', 'ConnectTimeout=10',
       '-o', 'BatchMode=yes']
      + comware_ssh_credential_opts }}
@@ -146,7 +157,6 @@ comware_ssh_base_argv: >-
 # by default; -O puts it back. Drop it if your scp does not know the flag.
 comware_scp_base_argv: >-
   {{ ['scp', '-O',
-      '-o', 'StrictHostKeyChecking=accept-new',
       '-o', 'BatchMode=yes']
      + comware_ssh_credential_opts }}
 
