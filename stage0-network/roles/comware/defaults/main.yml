@@ -117,24 +117,38 @@ comware_safety_net_delay: "00:10"  # hh:mm — long enough to test, short enough
 # `scp server enable`; the account needs the network-admin role.
 comware_ssh_user: "{{ vault_comware_ssh_user | default('nltimv') }}"
 comware_ssh_port: 22
-comware_ssh_base_argv:
-  - ssh
-  - -T                          # no pty, for single commands; see comware_shell_argv
+# The login key comes from the vault, never from ~/.ssh: credentials.yml loads
+# vault_comware_ssh_private_key into an ssh-agent private to this run, and
+# these options make ssh use that agent and nothing else. `-F none` skips
+# ~/.ssh/config and /etc/ssh/ssh_config, so no Host block on the workstation can
+# swap in another key; IdentitiesOnly with the run's own .pub stops ssh trying
+# ~/.ssh/id_* or keys from the desktop's agent.
+comware_ssh_private_key: "{{ vault_comware_ssh_private_key }}"
+comware_agent_key_lifetime: 3600   # seconds; the key leaves the agent even if a run is killed
+comware_ssh_credential_opts:
+  - -F
+  - none
   - -o
-  - StrictHostKeyChecking=accept-new
+  - "IdentityAgent={{ comware_agent_sock }}"
   - -o
-  - ConnectTimeout=10
+  - "IdentityFile={{ comware_agent_pubkey }}"
   - -o
-  - BatchMode=yes               # fail fast instead of waiting at a password prompt
+  - IdentitiesOnly=yes
+# -T: no pty, for single commands (see comware_shell_argv). BatchMode: fail
+# fast instead of waiting at a password prompt.
+comware_ssh_base_argv: >-
+  {{ ['ssh', '-T',
+      '-o', 'StrictHostKeyChecking=accept-new',
+      '-o', 'ConnectTimeout=10',
+      '-o', 'BatchMode=yes']
+     + comware_ssh_credential_opts }}
 # Comware only speaks the legacy scp protocol, which OpenSSH >= 9 no longer uses
 # by default; -O puts it back. Drop it if your scp does not know the flag.
-comware_scp_base_argv:
-  - scp
-  - -O
-  - -o
-  - StrictHostKeyChecking=accept-new
-  - -o
-  - BatchMode=yes
+comware_scp_base_argv: >-
+  {{ ['scp', '-O',
+      '-o', 'StrictHostKeyChecking=accept-new',
+      '-o', 'BatchMode=yes']
+     + comware_ssh_credential_opts }}
 
 # Where rendered artefacts land. Nothing here is committed (see .gitignore).
 comware_rendered_path: "{{ comware_build_dir }}/{{ inventory_hostname }}.cfg"

@@ -26,10 +26,23 @@
   # about to reboot.
   any_errors_fatal: true
   tasks:
+    # The login key comes from the vault and lives only in an ssh-agent for
+    # the length of this play; `always` stops that agent however the play ends.
     - name: comware apply
-      ansible.builtin.include_role:
-        name: comware
-        tasks_from: apply
+      block:
+        - name: comware login key from the vault
+          ansible.builtin.include_role:
+            name: comware
+            tasks_from: credentials
+        - name: comware apply
+          ansible.builtin.include_role:
+            name: comware
+            tasks_from: apply
+      always:
+        - name: comware forget the login key
+          ansible.builtin.include_role:
+            name: comware
+            tasks_from: credentials_cleanup
 
 - name: Apply to the router
   hosts: routers

@@ -67,8 +67,17 @@ ansible-galaxy collection install -r requirements.yml
 ln -s ~/src/homelab-secrets/stage0-network/vault.sops.yml group_vars/all/vault.sops.yml
 ```
 
-The vault supplies `vault_comware_ssh_user`, `vault_opnsense_api_key` and
-`vault_opnsense_api_secret`. Switch passwords are not in it: with
+The vault supplies `vault_comware_ssh_user`, `vault_comware_ssh_private_key`,
+`vault_opnsense_api_key` and `vault_opnsense_api_secret`.
+
+`vault_comware_ssh_private_key` is the private half of the switch's
+`public-key peer` (an ECDSA key, as a multi-line YAML `|` string). The switch
+playbooks load it into an `ssh-agent` that exists only for the run and stops
+when the play ends; ssh runs with `-F none` and only that agent's key, so
+nothing in `~/.ssh` (keys, `config`, the desktop agent) is used to log in.
+`~/.ssh/known_hosts` still pins the switch's host key.
+
+Switch passwords are not in the vault: with
 `password-control` on, the switch keeps them out of its configuration, so they
 are set at the console and this repo never sees them. It is decrypted in
 place by the `community.sops` vars plugin, so no plaintext copy is ever written

@@ -15,10 +15,23 @@
   connection: local
   gather_facts: false
   tasks:
+    # The login key comes from the vault and lives only in an ssh-agent for
+    # the length of this play; `always` stops that agent however the play ends.
     - name: comware drift check
-      ansible.builtin.include_role:
-        name: comware
-        tasks_from: verify
+      block:
+        - name: comware login key from the vault
+          ansible.builtin.include_role:
+            name: comware
+            tasks_from: credentials
+        - name: comware drift check
+          ansible.builtin.include_role:
+            name: comware
+            tasks_from: verify
+      always:
+        - name: comware forget the login key
+          ansible.builtin.include_role:
+            name: comware
+            tasks_from: credentials_cleanup
 
 - name: Verify the router
   hosts: routers
