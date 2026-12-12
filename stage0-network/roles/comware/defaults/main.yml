@@ -35,6 +35,17 @@ comware_users:
       public_key: >-
         ecdsa-sha2-nistp256
         AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBGcPPzaqzZCIbSBNhekikyWGBMqE5ncUDJyY2VANSq2Cdt17pNq+E/uC5nBgn2XbWkms/+bq5csp0aWB2fo9b8=
+  # The account the playbooks log in as (vault_comware_ssh_user): key only, no
+  # password, no console or web. Its private key lives in the vault.
+  - name: npa_homelab
+    service_type: ssh
+    role: network-admin
+    ssh:
+      service_type: all
+      authentication: publickey
+      public_key: >-
+        ecdsa-sha2-nistp256
+        AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPpZwP3tSZdwajuJ0S4vFbridWIaQQ5GS1GNxzZKiQ63pljsfVL4brWMwewGdFF3F4h16PKnsZ2uPTPdUVjz79c=
 
 comware_vty_user_role: network-admin
 # OPNsense runs an NTP server; syncing from it keeps the switch's clock off the
