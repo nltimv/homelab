@@ -237,6 +237,17 @@ check(
     "consecutive global settings parse as separate blocks",
 )
 check(
+    comware.peer_key_lines(
+        "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBGcPPzaqzZCIbSBNhekikyWGBMqE5ncUDJyY2VANSq2Cdt17pNq+E/uC5nBgn2XbWkms/+bq5csp0aWB2fo9b8= x"
+    )
+    == [
+        "3059301306072A8648CE3D020106082A8648CE3D03010703420004119C3CFCDAAB364221B4",
+        "813617A48A4C9618132A1399DC503272636540352AB609DB75EE936AF84FEE0B99C1827D97",
+        "6D6926B3FF9BAB972CA746960767E8F5BF",
+    ],
+    "an OpenSSH nistp256 key converts to the hex the switch prints for its peer key",
+)
+check(
     not comware.has_drift(comware.drift(config.replace("\n", "\r\r\n"), config)),
     "device output over ssh (lines ending \\r\\r\\n) parses like the rendered file",
 )

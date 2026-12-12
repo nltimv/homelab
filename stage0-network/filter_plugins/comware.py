@@ -209,7 +209,47 @@ def merge_script(rendered: str, running: str | None = None) -> str:
     return "\n".join(out) + "\n"
 
 
+# DER prefix of a SubjectPublicKeyInfo for an EC key on P-256 (id-ecPublicKey,
+# prime256v1, then the BIT STRING header for a 65-byte uncompressed point).
+_P256_SPKI_PREFIX = bytes.fromhex(
+    "3059301306072A8648CE3D020106082A8648CE3D030107034200"
+)
+
+
+def _ssh_strings(blob: bytes) -> List[bytes]:
+    out = []
+    while blob:
+        n = int.from_bytes(blob[:4], "big")
+        out.append(blob[4 : 4 + n])
+        blob = blob[4 + n :]
+    return out
+
+
+def peer_key_lines(openssh_pub: str, width: int = 74) -> List[str]:
+    """An OpenSSH public key line -> the hex lines of a Comware
+    `public-key peer` block, wrapped the way the switch prints them.
+
+    Only ecdsa-sha2-nistp256, the key type this switch's peers use: the
+    switch stores the DER SubjectPublicKeyInfo, which for P-256 is a fixed
+    prefix followed by the point from the OpenSSH blob.
+    """
+    import base64
+
+    parts = openssh_pub.split()
+    if len(parts) < 2 or parts[0] != "ecdsa-sha2-nistp256":
+        raise ValueError(
+            "comware_peer_key_lines: expected an ecdsa-sha2-nistp256 public key, "
+            f"got {parts[0] if parts else 'nothing'}"
+        )
+    kind, curve, point = _ssh_strings(base64.b64decode(parts[1]))
+    if kind != b"ecdsa-sha2-nistp256" or curve != b"nistp256" or len(point) != 65:
+        raise ValueError("comware_peer_key_lines: malformed nistp256 key blob")
+    hexed = (_P256_SPKI_PREFIX + point).hex().upper()
+    return [hexed[i : i + width] for i in range(0, len(hexed), width)]
+
+
 FILTERS = {
+    "comware_peer_key_lines": peer_key_lines,
     "comware_cli_errors": cli_errors,
     "comware_merge_script": merge_script,
     "comware_parse": parse,

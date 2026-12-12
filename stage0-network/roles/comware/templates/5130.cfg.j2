@@ -160,7 +160,24 @@ interface {{ pr.prefix }}{{ index }}
  ip route-static 0.0.0.0 0 {{ default_gateway }}
 #
 {#  ------------------------------------------------------------- management  #}
+{# Peer keys come first, so the `ssh user ... assign publickey` lines that
+   name them never refer to a key that does not exist yet. Key checks need
+   R3507P18 + hot patch HS01: 3506P06 accepted any public key. #}
+{% for user in comware_users if user.ssh is defined and user.ssh.public_key is defined %}
+public-key peer {{ user.name }}
+ public-key-code begin
+{% for line in user.ssh.public_key | comware_peer_key_lines %}
+   {{ line }}
+{% endfor %}
+ public-key-code end
+ peer-public-key end
+#
+{% endfor %}
  ssh server enable
+{% for user in comware_users if user.ssh is defined %}
+ ssh user {{ user.name }} service-type {{ user.ssh.service_type }} authentication-type {{ user.ssh.authentication }}{% if user.ssh.public_key is defined %} assign publickey {{ user.name }}{% endif %}
+
+{% endfor %}
  scp server enable
 #
 {% for user in comware_users %}

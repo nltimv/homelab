@@ -70,8 +70,11 @@ ln -s ~/code/homelab-secrets/stage0-network/vault.sops.yml group_vars/all/vault.
 The vault supplies `vault_comware_ssh_user`, `vault_comware_ssh_private_key`,
 `vault_opnsense_api_key` and `vault_opnsense_api_secret`.
 
-`vault_comware_ssh_private_key` is the private half of the switch's
-`public-key peer` (an ECDSA key, as a multi-line YAML `|` string). The switch
+`vault_comware_ssh_user` is the switch account the playbooks log in as
+(`npa_homelab`, a key-only service account in `comware_users`), and
+`vault_comware_ssh_private_key` is the private half of that account's
+`public_key` (ECDSA nistp256, unencrypted, as a multi-line YAML `|` string);
+the run stops if the two do not match. The switch
 playbooks load it into an `ssh-agent` that exists only for the run and stops
 when the play ends; ssh runs with `-F none` and only that agent's key, so
 nothing in `~/.ssh` (keys, `config`, the desktop agent) is used to log in.

@@ -12,16 +12,29 @@ comware_sysname: sw-core
 # the console and never rendered, compared or overwritten. (An optional
 # `password:` key is still rendered verbatim, for a switch without
 # password-control.)
+#
+# `ssh` makes the account an SSH user: its `ssh user` line, and with
+# `public_key` (an OpenSSH ecdsa-sha2-nistp256 line, public, so not secret) the
+# `public-key peer` block it logs in with, converted to the hex the switch
+# stores. Leaving a key out here would let `configuration replace` delete it.
 comware_users:
   - name: admin
     # https keeps the web interface; Comware prints the types in this order.
     service_type: https ssh terminal
     role: network-admin
-  # The login apply.yml uses (vault_comware_ssh_user), authenticated by SSH key.
-  # It must be listed here, or `configuration replace` would delete it.
+    ssh:
+      service_type: stelnet
+      authentication: password
+  # Tim's own login: key or password (set at the console, never rendered).
   - name: nltimv
     service_type: ssh terminal
     role: network-admin
+    ssh:
+      service_type: all
+      authentication: any
+      public_key: >-
+        ecdsa-sha2-nistp256
+        AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBGcPPzaqzZCIbSBNhekikyWGBMqE5ncUDJyY2VANSq2Cdt17pNq+E/uC5nBgn2XbWkms/+bq5csp0aWB2fo9b8=
 
 comware_vty_user_role: network-admin
 # OPNsense runs an NTP server; syncing from it keeps the switch's clock off the
@@ -47,26 +60,12 @@ comware_global_lines:
   - password-recovery enable
   - stp global enable
   - ip https enable             # the web interface, for the users allowed https
-  - ssh user admin service-type stelnet authentication-type password
-  # Key or password; nltimv's password is set at the console, never rendered.
-  # The key check needs R3507P18 + hot patch HS01 (display install active):
-  # 3506P06 accepted any public key for this user.
-  - ssh user nltimv service-type all authentication-type any assign publickey nltimv
   - ntp-service source Vlan-interface10
   - password-control enable
   - password-control login-attempt 3 exceed unlock
   - password-control update-interval 0
   - password-control login idle-time 0
-# The SSH key nltimv logs in with. A public key, so not secret; without it
-# here, `configuration replace` would delete it and lock Ansible out.
-comware_extra_lines:
-  - public-key peer nltimv
-  - " public-key-code begin"
-  - "   3059301306072A8648CE3D020106082A8648CE3D03010703420004119C3CFCDAAB364221B4"
-  - "   813617A48A4C9618132A1399DC503272636540352AB609DB75EE936AF84FEE0B99C1827D97"
-  - "   6D6926B3FF9BAB972CA746960767E8F5BF"
-  - " public-key-code end"
-  - " peer-public-key end"
+comware_extra_lines: []
 
 # ACL numbering: advanced ACLs live in 3000-3999, so VLAN 20 -> 3020 (§4.5).
 acl_base: 3000
@@ -115,8 +114,10 @@ comware_safety_net_delay: "00:10"  # hh:mm — long enough to test, short enough
 
 # How to talk to the device. Comware 7 needs `ssh server enable` and
 # `scp server enable`; the account needs the network-admin role.
-comware_ssh_user: "{{ vault_comware_ssh_user | default('nltimv') }}"
+comware_ssh_user: "{{ vault_comware_ssh_user | default('npa_homelab') }}"
 comware_ssh_port: 22
+# The playbooks log in as comware_ssh_user, a key-only account in
+# comware_users, with the private half of its public_key from the vault.
 # The login key comes from the vault, never from ~/.ssh: credentials.yml loads
 # vault_comware_ssh_private_key into an ssh-agent private to this run, and
 # these options make ssh use that agent and nothing else. `-F none` skips

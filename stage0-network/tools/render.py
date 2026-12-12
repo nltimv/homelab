@@ -23,6 +23,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "filter_plugins"))
 
+import comware  # noqa: E402
 import netutil  # noqa: E402
 
 NETWORK = ROOT / "group_vars" / "all" / "network.yml"
@@ -34,7 +35,7 @@ TEMPLATE = "5130.cfg.j2"
 # something in their place; anything that reaches the device comes from the
 # real vault, never from here.
 PLACEHOLDERS = {
-    "vault_comware_ssh_user": "nltimv",
+    "vault_comware_ssh_user": "npa_homelab",
 }
 
 
@@ -55,6 +56,7 @@ def resolve(context: dict, passes: int = 3) -> dict:
     """
     env = Environment(undefined=StrictUndefined)
     env.filters.update(netutil.FILTERS)
+    env.filters.update(comware.FILTERS)
 
     def expand(value):
         if isinstance(value, str) and "{{" in value:
@@ -83,6 +85,7 @@ def render(context: dict) -> str:
         keep_trailing_newline=True,
     )
     env.filters.update(netutil.FILTERS)
+    env.filters.update(comware.FILTERS)
     return env.get_template(TEMPLATE).render(**context)
 
 
