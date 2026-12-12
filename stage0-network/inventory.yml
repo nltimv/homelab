@@ -14,7 +14,7 @@ all:
               ansible_host: "{{ infra_hosts.switch.ip }}"
               # Its SSH host key (public), pinned: the playbooks trust this
               # key and no other, whatever ~/.ssh/known_hosts says.
-              comware_ssh_host_key: "ecdsa-sha2-nistp256 REPLACE_WITH_KEYSCAN_OUTPUT"
+              comware_ssh_host_key: "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBI8MksCzPzH52dIVRlka2UqG0YYdouFyW/a898M/6xFoBLTGVxf4EOuoOy77rPnGEatleEN4ph9LLaKnrdnpx5g="
         routers:
           hosts:
             opnsense:
