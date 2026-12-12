@@ -1,0 +1,41 @@
+---
+# Build this run's known_hosts (group_vars/all/connection.yml). Imported at
+# the top of every playbook that logs in anywhere, and again after
+# playbooks/lxcs.yml creates a container.
+#
+#   1. The Proxmox host: pve_ssh_host_key from inventory.yml, pinned.
+#   2. The containers: their ed25519 host key, read with `pct exec` over the
+#      connection pinned in step 1. A rebuilt container gets a new host key
+#      and is trusted again only through that path, never on first contact.
+
+- name: Pin the Proxmox host key
+  ansible.builtin.import_playbook: _pin_pve.yml
+
+- name: Read the containers' host keys through the Proxmox host
+  hosts: proxmox
+  gather_facts: false
+  tasks:
+    - name: read each running container's host key
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ item.value.vmid | string }}", --, cat, /etc/ssh/ssh_host_ed25519_key.pub]
+      loop: "{{ stage1_lxcs | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: stage1_lxc_host_keys
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: add them to known_hosts
+      ansible.builtin.lineinfile:
+        path: "{{ stage1_known_hosts }}"
+        line: "{{ hostvars[item.item.key].ansible_host }} {{ item.stdout.split()[:2] | join(' ') }}"
+        regexp: "^{{ hostvars[item.item.key].ansible_host | regex_escape }} "
+      loop: "{{ stage1_lxc_host_keys.results }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      when: item.rc == 0 and item.stdout is match('^ssh-ed25519 ')
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false

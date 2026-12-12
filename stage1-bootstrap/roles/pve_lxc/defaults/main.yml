@@ -1,0 +1,7 @@
+---
+# AppArmor profile for containers with `nfsd: true`: the default container
+# profile plus exactly the two mounts the kernel NFS server needs.
+pve_lxc_nfsd_profile: lxc-container-homelab-nfsd
+
+# Where the service account's public key is staged for `pct create`.
+pve_lxc_key_file: /root/.stage1-lxc-authorized-key.pub

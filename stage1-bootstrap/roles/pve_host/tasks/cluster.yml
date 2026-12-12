@@ -1,0 +1,24 @@
+---
+# A single node "clustered with itself": proxmox-csi-plugin reads the
+# cluster's name as its region and provisions nothing without it (§5.1, D7).
+
+- name: pve | is the node in a cluster
+  ansible.builtin.command: pvecm status
+  register: pve_cluster
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: pve | create the single-node cluster {{ pve_cluster_name }}
+  ansible.builtin.command:
+    argv: [pvecm, create, "{{ pve_cluster_name }}"]
+  when: pve_cluster.rc != 0
+  changed_when: true
+
+- name: pve | the cluster has the expected name
+  ansible.builtin.assert:
+    that: pve_cluster.rc != 0 or (pve_cluster.stdout is search('Name:\s+' ~ pve_cluster_name ~ '\b'))
+    fail_msg: >-
+      The node is already in a cluster that is not named {{ pve_cluster_name }}.
+      Set pve_cluster_name to the existing name; a cluster cannot be renamed.
+    quiet: true

@@ -1,0 +1,11 @@
+---
+# Facts about this one machine that network.yml cannot know. Not secret.
+
+# The 10G SFP+ port facing the switch's trunk, as `ip -br link` names it.
+# Required by roles/pve_network; there is no default on purpose.
+# pve_bridge_port: enp1s0f0
+
+# The four SAS drives for hddpool, by stable ID (`ls -l /dev/disk/by-id/`).
+# Only read when the pool does not exist yet, together with
+# -e confirm=create-hddpool.
+pve_hddpool_disks: []

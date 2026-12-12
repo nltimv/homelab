@@ -1,0 +1,42 @@
+---
+# Download once per version (the file name carries it), verify the pinned
+# SHA-256, install the binaries. A version bump downloads the new file and
+# replaces the binaries; nothing else changes.
+
+- name: "toolchain | {{ tool.name }}: download and verify"
+  ansible.builtin.get_url:
+    url: "{{ tool.url | replace('@VERSION@', tool.version) }}"
+    dest: "/var/cache/stage1-toolchain/{{ tool.name }}-{{ tool.version }}{{ '.tar.gz' if tool.archive else '' }}"
+    checksum: "sha256:{{ tool.sha256 }}"
+    mode: "0644"
+  register: tool_download
+
+- name: "toolchain | {{ tool.name }}: unpack into its own directory"
+  ansible.builtin.shell: |
+    set -e
+    d=/var/cache/stage1-toolchain/{{ tool.name }}-{{ tool.version }}.d
+    rm -rf "$d" && mkdir -p "$d"
+    tar -xzf {{ tool_download.dest }} -C "$d"
+  args:
+    creates: /var/cache/stage1-toolchain/{{ tool.name }}-{{ tool.version }}.d
+  when: tool.archive
+
+- name: "toolchain | {{ tool.name }}: install"
+  ansible.builtin.shell: |
+    set -eo pipefail
+    {% for b in tool.binaries %}
+    {% if tool.archive %}
+    src=$(find /var/cache/stage1-toolchain/{{ tool.name }}-{{ tool.version }}.d -type f -name {{ b }} -print -quit)
+    {% else %}
+    src={{ tool_download.dest }}
+    {% endif %}
+    test -n "$src"
+    if ! cmp -s "$src" {{ toolchain_bin_dir }}/{{ b }}; then
+      install -m 0755 "$src" {{ toolchain_bin_dir }}/{{ b }}
+      echo changed
+    fi
+    {% endfor %}
+  args:
+    executable: /bin/bash
+  register: tool_install
+  changed_when: "'changed' in tool_install.stdout"

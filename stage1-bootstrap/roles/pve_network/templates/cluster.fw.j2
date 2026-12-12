@@ -1,0 +1,23 @@
+# Managed by stage1-bootstrap from network.yml.
+#
+# Protects the Proxmox host itself. Guests are only filtered where their NIC
+# has firewall=1, which none does: east-west policy is the switch's (§4.5).
+
+[OPTIONS]
+enable: {{ 1 if pve_firewall_enable else 0 }}
+policy_in: DROP
+policy_out: ACCEPT
+
+# Proxmox lets this set reach SSH and the web UI on its own. It is the
+# trusted tiers of §4.5: mgmt, clients and the VPN.
+[IPSET management]
+{% for net in pve_fw_trusted %}
+{{ net }}
+{% endfor %}
+
+[RULES]
+IN Ping(ACCEPT) -log nolog
+IN ACCEPT -source +management -p tcp -dport {{ pve_exporter_port | default(9221) }} -log nolog # PVE exporter
+{% for r in pve_fw_policy_rules %}
+IN ACCEPT -source {{ r.source }} -p {{ r.proto }} -dport {{ r.port }} -log nolog # {{ r.comment }}
+{% endfor %}

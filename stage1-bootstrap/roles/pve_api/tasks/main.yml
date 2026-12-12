@@ -1,0 +1,24 @@
+---
+- name: api | read roles, users and ACLs
+  ansible.builtin.command:
+    argv: [pveum, "{{ item }}", list, --output-format, json]
+  loop: [role, user, acl]
+  register: api_state
+  changed_when: false
+  check_mode: false
+
+- name: api | index them
+  ansible.builtin.set_fact:
+    api_roles: "{{ api_state.results[0].stdout | from_json | items2dict(key_name='roleid', value_name='privs') }}"
+    api_users: "{{ api_state.results[1].stdout | from_json | map(attribute='userid') | list }}"
+    api_acls: "{{ api_state.results[2].stdout | from_json }}"
+
+- name: api | one user, role and token per consumer
+  ansible.builtin.include_tasks: consumer.yml
+  loop: "{{ pve_api_consumers }}"
+  loop_control:
+    loop_var: consumer
+    label: "{{ consumer.name }}"
+
+- name: api | the exporter
+  ansible.builtin.import_tasks: exporter.yml

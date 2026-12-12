@@ -1,0 +1,32 @@
+---
+# Proxmox VE host configuration (§5.1) that is not storage, network or API.
+
+# Proxmox VE 9 on Debian 13.
+pve_debian_codename: trixie
+
+# Unattended upgrades take Debian security updates only. Proxmox packages
+# (kernel, qemu, pve-*) are upgraded by hand: a new kernel or qemu wants a
+# reboot or a VM restart at a moment you choose.
+pve_unattended_upgrades: true
+
+# The single-node "cluster" proxmox-csi-plugin needs (§5.1, D7). The name is
+# permanent once created.
+pve_cluster_name: homelab
+
+# Time comes from OPNsense, like the switch's (stage 0).
+pve_ntp_servers:
+  - "{{ infra_hosts.opnsense.ip }}"
+
+# Alert mail. Everything on the host that sends mail (Proxmox notifications,
+# smartd, ZFS ZED) sends it to root; root is aliased to vault_alert_email and
+# postfix relays through vault_smtp_relay. Without vault_smtp_relay in the
+# vault, mail stays local and the tasks say so.
+pve_mail_root_alias: "{{ vault_alert_email | default('') }}"
+pve_smtp_relay: "{{ vault_smtp_relay | default({}) }}"
+
+# smartd: short self-test daily at 02:00, long on Saturdays at 03:00, mail on
+# any failure or a temperature over 55 C.
+pve_smartd_devicescan: >-
+  DEVICESCAN -a -o on -S on -n standby,q
+  -s (S/../.././02|L/../../6/03) -W 4,45,55 -m root
+  -M exec /usr/share/smartmontools/smartd-runner

@@ -1,0 +1,72 @@
+---
+# One Proxmox storage per tier; proxmox-csi-plugin exposes each as its own
+# StorageClass (proxmox-ssd, proxmox-hdd; §2.3, §7.4).
+
+- name: storage | read the Proxmox storage configuration
+  ansible.builtin.command: pvesh get /storage --output-format json
+  register: storage_cfg
+  changed_when: false
+  check_mode: false
+
+- name: storage | index it by ID
+  ansible.builtin.set_fact:
+    storage_by_id: >-
+      {% set d = {} %}{% for s in storage_cfg.stdout | from_json %}{% set _ = d.update({s.storage: s}) %}{% endfor %}{{ d }}
+
+- name: storage | the SSD storage exists and is ZFS
+  ansible.builtin.assert:
+    that:
+      - pve_ssd_storage in storage_by_id
+      - storage_by_id[pve_ssd_storage].type == 'zfspool'
+    fail_msg: >-
+      Proxmox storage {{ pve_ssd_storage }} is missing or not a zfspool storage
+      (have: {{ storage_by_id.keys() | join(', ') }}). Set pve_ssd_storage.
+    quiet: true
+
+- name: storage | add the HDD storage
+  ansible.builtin.command:
+    argv:
+      - pvesm
+      - add
+      - zfspool
+      - "{{ pve_hdd_storage }}"
+      - --pool
+      - "{{ pve_hdd_storage_dataset }}"
+      - --content
+      - images,rootdir
+      - --sparse
+      - "1"
+      - --blocksize
+      - "{{ pve_zfs_blocksize }}"
+  when: pve_hdd_storage not in storage_by_id
+  changed_when: true
+
+- name: storage | new volumes on both tiers get a {{ pve_zfs_blocksize }} volblocksize
+  ansible.builtin.command:
+    argv: [pvesm, set, "{{ item }}", --blocksize, "{{ pve_zfs_blocksize }}"]
+  loop: "{{ [pve_ssd_storage, pve_hdd_storage] }}"
+  when: >-
+    item in storage_by_id and
+    (storage_by_id[item].blocksize | default('') | lower) != (pve_zfs_blocksize | lower)
+  changed_when: true
+
+- name: storage | list existing volumes with their volblocksize
+  ansible.builtin.command:
+    argv: [zfs, get, -H, -p, -t, volume, -o, "name,value", volblocksize, "{{ pve_ssd_pool }}", "{{ pve_hdd_pool }}", -r]
+  register: storage_volblocksize
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: storage | volumes still on a small volblocksize
+  ansible.builtin.set_fact:
+    storage_small_volumes: >-
+      {% set out = [] %}{% for line in storage_volblocksize.stdout_lines %}{% set f = line.split('\t') %}{% if f | length == 2 and f[1] | int < 16384 %}{% set _ = out.append(f[0]) %}{% endif %}{% endfor %}{{ out }}
+
+- name: storage | report volumes that need migrating
+  ansible.builtin.debug:
+    msg: >-
+      These volumes were created with a volblocksize under 16K and keep it
+      until moved (Move disk to another storage and back, or restore from
+      backup): {{ storage_small_volumes | join(', ') }}
+  when: storage_small_volumes | length > 0

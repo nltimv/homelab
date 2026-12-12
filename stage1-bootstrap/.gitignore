@@ -1,0 +1,8 @@
+# The vault is a symlink into the private homelab-secrets repo; never commit
+# either the link target's content or a decrypted copy.
+group_vars/all/vault.sops.yml
+group_vars/all/vault.yml
+*.decrypted.yml
+
+# Per-run state: the known_hosts file built from pinned and pct-read host keys.
+.run/

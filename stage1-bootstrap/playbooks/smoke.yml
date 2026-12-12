@@ -1,0 +1,26 @@
+---
+# Run by Semaphore's seeded "smoke" template on the runner itself: proves a
+# job runs, and shows every pinned tool answering.
+
+- name: Smoke test
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: each tool answers
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - tofu version
+        - talhelper --version
+        - talosctl version --client --short
+        - kubectl version --client
+        - flux version --client
+        - sops --version --disable-version-check
+        - age --version
+        - ansible --version
+      register: smoke_versions
+      changed_when: false
+
+    - name: versions
+      ansible.builtin.debug:
+        msg: "{{ smoke_versions.results | map(attribute='stdout_lines') | map('first') | list }}"

@@ -1,0 +1,25 @@
+# Managed by stage1-bootstrap.
+#
+# Authoritative for {{ pdns_zone }} only (§4.6). OPNsense's Unbound forwards
+# this zone here; nothing else should ask.
+
+launch=gsqlite3
+gsqlite3-database={{ pdns_db }}
+gsqlite3-dnssec=no
+
+local-address={{ pdns_address }}, 127.0.0.1
+local-port=53
+
+# Never answer for anything but the zones in the database, never recurse.
+version-string=anonymous
+
+# Records changed through the API bump the serial (with SOA-EDIT-API on the
+# zone), so secondaries and caches see them.
+default-soa-content={{ pdns_nameserver }}. hostmaster.@ 0 10800 3600 604800 300
+
+api=yes
+api-key={{ pdns_api_key }}
+webserver=yes
+webserver-address={{ pdns_address }}
+webserver-port={{ pdns_api_port }}
+webserver-allow-from={{ pdns_api_allow_from | join(',') }}

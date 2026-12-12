@@ -1,0 +1,113 @@
+---
+- name: "api | {{ consumer.name }}: role {{ consumer.role }}"
+  ansible.builtin.command:
+    argv:
+      - pveum
+      - role
+      - "{{ 'modify' if consumer.role in api_roles else 'add' }}"
+      - "{{ consumer.role }}"
+      - --privs
+      - "{{ consumer.privs | join(',') }}"
+  when:
+    - consumer.privs is defined
+    - consumer.role not in api_roles or
+      (api_roles[consumer.role].split(',') | map('trim') | sort) != (consumer.privs | sort)
+  changed_when: true
+
+- name: "api | {{ consumer.name }}: user {{ consumer.user }}"
+  ansible.builtin.command:
+    argv: [pveum, user, add, "{{ consumer.user }}", --comment, "{{ consumer.comment }}"]
+  when: consumer.user not in api_users
+  changed_when: true
+
+- name: "api | {{ consumer.name }}: list its tokens"
+  ansible.builtin.command:
+    argv: [pveum, user, token, list, "{{ consumer.user }}", --output-format, json]
+  register: api_tokens
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: "api | {{ consumer.name }}: where its secret is kept"
+  ansible.builtin.stat:
+    path: "{{ (pve_api_secrets_dir ~ '/' ~ consumer.name ~ '.sops.yml') if consumer.store == 'secrets_repo'
+              else '/etc/prometheus/pve.yml' }}"
+  register: api_secret_stat
+  delegate_to: "{{ 'localhost' if consumer.store == 'secrets_repo' else inventory_hostname }}"
+  become: "{{ consumer.store != 'secrets_repo' }}"
+
+- name: "api | {{ consumer.name }}: decide"
+  ansible.builtin.set_fact:
+    api_token_exists: "{{ consumer.token in ((api_tokens.stdout or '[]') | from_json | map(attribute='tokenid') | list) }}"
+    # A host-kept secret is only ever needed on the host, so a lost one is
+    # simply re-issued. A repo-kept one may be in use elsewhere: ask first.
+    api_token_rotate: >-
+      {{ pve_api_rotate == consumer.name
+         or (consumer.store == 'host' and not api_secret_stat.stat.exists) }}
+
+- name: "api | {{ consumer.name }}: token exists but its secret is not in {{ pve_api_secrets_dir }}"
+  ansible.builtin.debug:
+    msg: >-
+      {{ consumer.user }}!{{ consumer.token }} exists on the host, but
+      {{ api_secret_stat.stat.path }} does not. If the secrets repo lives
+      elsewhere set pve_api_secrets_repo; otherwise re-issue it with
+      -e pve_api_rotate={{ consumer.name }} (whatever uses the old one stops
+      working).
+  when: api_token_exists and not api_token_rotate and not api_secret_stat.stat.exists
+
+- name: "api | {{ consumer.name }}: remove the token being rotated"
+  ansible.builtin.command:
+    argv: [pveum, user, token, remove, "{{ consumer.user }}", "{{ consumer.token }}"]
+  when: api_token_exists and api_token_rotate
+  changed_when: true
+
+- name: "api | {{ consumer.name }}: issue the token"
+  ansible.builtin.command:
+    argv: [pveum, user, token, add, "{{ consumer.user }}", "{{ consumer.token }}",
+           --privsep, "1", --comment, "{{ consumer.comment }}", --output-format, json]
+  when: not api_token_exists or api_token_rotate
+  register: api_new_token
+  changed_when: true
+  no_log: true
+
+- name: "api | {{ consumer.name }}: grant {{ consumer.role }} on / to the user and the token"
+  ansible.builtin.command:
+    argv: [pveum, acl, modify, /, "--{{ item.type }}s", "{{ item.ugid }}", --roles, "{{ consumer.role }}"]
+  loop:
+    - { type: user, ugid: "{{ consumer.user }}" }
+    - { type: token, ugid: "{{ consumer.user }}!{{ consumer.token }}" }
+  loop_control:
+    label: "{{ item.ugid }}"
+  when: >-
+    api_acls | selectattr('path', 'equalto', '/') | selectattr('type', 'equalto', item.type)
+    | selectattr('ugid', 'equalto', item.ugid) | selectattr('roleid', 'equalto', consumer.role)
+    | list | length == 0
+  changed_when: true
+
+- name: "api | {{ consumer.name }}: write the secret into the secrets repo, encrypted"
+  community.sops.sops_encrypt:
+    path: "{{ pve_api_secrets_dir }}/{{ consumer.name }}.sops.yml"
+    config_path: "{{ pve_api_secrets_repo }}/.sops.yaml"
+    content_yaml:
+      api_url: "{{ pve_api_url }}"
+      token_id: "{{ (api_new_token.stdout | from_json)['full-tokenid'] }}"
+      token_secret: "{{ (api_new_token.stdout | from_json)['value'] }}"
+      cluster: "{{ pve_cluster_name | default('homelab') }}"
+    force: true
+  when: api_new_token is changed and consumer.store == 'secrets_repo'
+  delegate_to: localhost
+  become: false
+  no_log: true
+
+- name: "api | {{ consumer.name }}: commit it"
+  ansible.builtin.debug:
+    msg: >-
+      New token for {{ consumer.user }}: commit
+      {{ pve_api_secrets_dir }}/{{ consumer.name }}.sops.yml in homelab-secrets.
+  when: api_new_token is changed and consumer.store == 'secrets_repo'
+
+- name: "api | {{ consumer.name }}: keep the secret on the host"
+  ansible.builtin.set_fact:
+    api_exporter_token: "{{ api_new_token.stdout | from_json }}"
+  when: api_new_token is changed and consumer.store == 'host'
+  no_log: true

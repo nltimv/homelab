@@ -1,0 +1,72 @@
+---
+# prometheus-pve-exporter on :9221 (§5.1, §7.5), so stage 3's monitoring
+# sees the host. Read-only token, kept in /etc/prometheus/pve.yml.
+
+- name: exporter | system user
+  ansible.builtin.user:
+    name: pve-exporter
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+
+- name: exporter | virtualenv with the pinned version
+  ansible.builtin.pip:
+    name: "prometheus-pve-exporter=={{ pve_exporter_version | default('3.12.0') }}"
+    virtualenv: /opt/prometheus-pve-exporter
+    virtualenv_command: python3 -m venv
+  notify: restart pve-exporter
+
+- name: exporter | config directory
+  ansible.builtin.file:
+    path: /etc/prometheus
+    state: directory
+    mode: "0755"
+
+- name: exporter | config with the token issued this run
+  ansible.builtin.copy:
+    dest: /etc/prometheus/pve.yml
+    owner: root
+    group: pve-exporter
+    mode: "0640"
+    content: |
+      # Managed by stage1-bootstrap. Re-issued automatically if this file goes.
+      default:
+        user: pve-exporter@pve
+        token_name: exporter
+        token_value: {{ api_exporter_token.value }}
+        # The API is this host; its certificate is Proxmox's self-signed one.
+        verify_ssl: false
+  when: api_exporter_token is defined
+  no_log: true
+  notify: restart pve-exporter
+
+- name: exporter | service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/prometheus-pve-exporter.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Prometheus exporter for Proxmox VE
+      After=network-online.target pveproxy.service
+      Wants=network-online.target
+
+      [Service]
+      User=pve-exporter
+      ExecStart=/opt/prometheus-pve-exporter/bin/pve_exporter --config.file=/etc/prometheus/pve.yml --web.listen-address={{ pve_exporter_listen | default(infra_hosts.pve.ip) }}:{{ pve_exporter_port | default(9221) }}
+      Restart=on-failure
+      NoNewPrivileges=true
+      ProtectSystem=strict
+      ProtectHome=true
+      PrivateTmp=true
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart pve-exporter
+
+- name: exporter | runs
+  ansible.builtin.systemd_service:
+    name: prometheus-pve-exporter
+    state: started
+    enabled: true
+    daemon_reload: true

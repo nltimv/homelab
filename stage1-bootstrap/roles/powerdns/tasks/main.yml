@@ -1,0 +1,65 @@
+---
+- name: pdns | packages
+  ansible.builtin.apt:
+    name: [pdns-server, pdns-backend-sqlite3, sqlite3, dnsutils]
+    state: present
+
+- name: pdns | the Debian default bind backend is off
+  ansible.builtin.file:
+    path: /etc/powerdns/pdns.d/bind.conf
+    state: absent
+  notify: restart pdns
+
+- name: pdns | database
+  ansible.builtin.shell: |
+    set -e
+    sqlite3 {{ pdns_db }} < /usr/share/pdns-backend-sqlite3/schema/schema.sqlite3.sql
+    chown pdns:pdns {{ pdns_db }}
+    chmod 0640 {{ pdns_db }}
+  args:
+    creates: "{{ pdns_db }}"
+
+- name: pdns | configuration (holds the API key, so not world-readable)
+  ansible.builtin.template:
+    src: homelab.conf.j2
+    dest: /etc/powerdns/pdns.d/homelab.conf
+    owner: root
+    group: pdns
+    mode: "0640"
+  notify: restart pdns
+
+- name: pdns | runs
+  ansible.builtin.service:
+    name: pdns
+    state: started
+    enabled: true
+
+- name: pdns | apply a changed configuration before touching the zone
+  ansible.builtin.meta: flush_handlers
+
+- name: pdns | zones it holds
+  ansible.builtin.command: pdnsutil list-all-zones
+  register: pdns_zones
+  changed_when: false
+  check_mode: false
+
+- name: pdns | create {{ pdns_zone }}
+  ansible.builtin.shell: |
+    set -e
+    pdnsutil create-zone {{ pdns_zone }} {{ pdns_nameserver }}
+    pdnsutil add-record {{ pdns_zone }} ns1 A {{ pdns_address }}
+    pdnsutil set-kind {{ pdns_zone }} native
+    pdnsutil set-meta {{ pdns_zone }} SOA-EDIT-API DEFAULT
+  when: pdns_zone not in pdns_zones.stdout_lines
+  changed_when: true
+
+- name: pdns | the API answers with the vault key
+  ansible.builtin.uri:
+    url: "http://{{ pdns_address }}:{{ pdns_api_port }}/api/v1/servers/localhost/zones/{{ pdns_zone }}."
+    headers:
+      X-API-Key: "{{ pdns_api_key }}"
+  register: pdns_api
+  retries: 5
+  delay: 2
+  until: pdns_api.status == 200
+  no_log: true

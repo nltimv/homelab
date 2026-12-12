@@ -1,0 +1,40 @@
+---
+# Semaphore UI on the runner (§5.3, D5): the "run stage 2 from a GUI"
+# requirement and the break-glass console. Outside Kubernetes, so it works
+# when Kubernetes does not.
+
+semaphore_version: "2.20.23"
+semaphore_deb_url: "https://github.com/semaphoreui/semaphore/releases/download/v{{ semaphore_version }}/semaphore_{{ semaphore_version }}_linux_amd64.deb"
+# From the release's semaphore_<version>_checksums.txt.
+semaphore_deb_sha256: 9995e90960dc09ce786d97e2fd4bee26a3cfbb2775d7ac82c992969239d29c09
+
+semaphore_home: /var/lib/semaphore
+semaphore_config: /etc/semaphore/config.json
+semaphore_db: "{{ semaphore_home }}/semaphore.sqlite"
+
+# Plain HTTP on the management VLAN. Only the trusted tiers reach VLAN 10
+# (§4.5); TLS can come with the internal Gateway later.
+semaphore_address: "{{ infra_hosts.runner.ip }}"
+semaphore_port: 3000
+semaphore_url: "http://{{ semaphore_address }}:{{ semaphore_port }}"
+
+semaphore_admin_login: admin
+semaphore_admin_name: Homelab admin
+semaphore_admin_email: "{{ vault_semaphore_admin_email | default('admin@' ~ site.domain) }}"
+semaphore_admin_password: "{{ vault_semaphore_admin_password }}"
+
+# 32 random bytes each, base64 (`head -c32 /dev/urandom | base64`), from the
+# vault. access_key_encryption encrypts Semaphore's own key store: losing it
+# loses every key saved in the UI.
+semaphore_cookie_hash: "{{ vault_semaphore_cookie_hash }}"
+semaphore_cookie_encryption: "{{ vault_semaphore_cookie_encryption }}"
+semaphore_access_key_encryption: "{{ vault_semaphore_access_key_encryption }}"
+
+# A first project, so a fresh runner has a job to run (stage 1 exit
+# criterion): the public repo, a localhost inventory, and a template running
+# stage1-bootstrap/playbooks/smoke.yml, which prints every pinned tool's
+# version. Stage 2's own templates come with stage 2.
+semaphore_seed: true
+semaphore_seed_project: homelab
+semaphore_seed_repo_url: https://github.com/nltimv/homelab.git
+semaphore_seed_repo_branch: main

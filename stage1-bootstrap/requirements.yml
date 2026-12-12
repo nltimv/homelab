@@ -1,0 +1,14 @@
+---
+# ansible-core >= 2.19 is required: the playbooks hand the vault's SSH key to
+# Ansible's own ssh-agent (ssh_agent = auto, ansible_ssh_private_key).
+collections:
+  # Decrypts group_vars/all/vault.sops.yml in place, and writes the Proxmox
+  # API tokens into the secrets repo encrypted (sops_encrypt).
+  - name: community.sops
+    version: ">=2.0.0"
+  # zfs (datasets and their properties).
+  - name: community.general
+    version: ">=10.0.0"
+  # authorized_key, for the service account bootstrap.yml creates.
+  - name: ansible.posix
+    version: ">=1.5.0"

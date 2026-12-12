@@ -1,0 +1,37 @@
+---
+# How Ansible reaches every stage 1 machine. Same rules as stage 0:
+#
+#   - The login key comes from the vault (vault_stage1_ssh_private_key) and is
+#     loaded into an ssh-agent that Ansible starts for the run and stops at
+#     its end (ansible.cfg: ssh_agent = auto). Only that key is offered.
+#   - Host keys are pinned. ssh reads one known_hosts file, built at the start
+#     of every run by playbooks/_known_hosts.yml from:
+#       * pve_ssh_host_key in inventory.yml, for the Proxmox host
+#       * the containers' own host keys, read over that pinned connection
+#         with `pct exec` — never learned over the network on first use
+#   - -F none: nothing in ~/.ssh/config, ~/.ssh/known_hosts or the global
+#     known_hosts is read.
+
+ansible_ssh_private_key: "{{ vault_stage1_ssh_private_key }}"
+
+# Every playbook lives one directory below stage1-bootstrap/.
+stage1_run_dir: "{{ playbook_dir }}/../.run"
+stage1_known_hosts: "{{ stage1_run_dir }}/known_hosts"
+
+ansible_ssh_common_args: >-
+  -F none
+  -o UserKnownHostsFile={{ stage1_known_hosts }}
+  -o GlobalKnownHostsFile=/dev/null
+  -o StrictHostKeyChecking=yes
+  -o PasswordAuthentication=no
+
+# The public half of vault_stage1_ssh_private_key. Not secret. It is
+# authorized for npa_homelab on the Proxmox host and for root in each
+# container (injected by `pct create`). Generate the pair with:
+#   ssh-keygen -t ed25519 -N '' -C npa_homelab@stage1 -f /tmp/npa_homelab_stage1
+stage1_ssh_public_key: "REPLACE_ME ssh-ed25519 public key of npa_homelab@stage1"
+
+# The key-only account Ansible logs in to the Proxmox host as. It has
+# passwordless sudo and no password at all; playbooks/bootstrap.yml creates
+# it, once, logged in as root with the installer's password.
+stage1_service_user: npa_homelab

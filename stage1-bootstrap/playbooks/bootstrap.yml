@@ -1,0 +1,79 @@
+---
+# Once per Proxmox install: create the key-only account every other playbook
+# logs in as. This is the only playbook that logs in as root, with the
+# password set in the installer:
+#
+#   ansible-playbook playbooks/bootstrap.yml --ask-pass
+#
+# (needs sshpass on the workstation). The host key is still pinned: set
+# pve_ssh_host_key in inventory.yml first. Afterwards root's password is no
+# longer used by anything here; keep it for the console and the web UI.
+
+- name: Pin the Proxmox host key
+  ansible.builtin.import_playbook: _pin_pve.yml
+
+- name: Create the stage 1 service account
+  hosts: proxmox
+  gather_facts: false
+  vars:
+    ansible_user: root
+    ansible_become: false
+    # No vault key yet on the host: log in with the password from --ask-pass.
+    ansible_ssh_private_key: ""
+    ansible_ssh_common_args: >-
+      -F none
+      -o UserKnownHostsFile={{ stage1_known_hosts }}
+      -o GlobalKnownHostsFile=/dev/null
+      -o StrictHostKeyChecking=yes
+      -o PubkeyAuthentication=no
+  tasks:
+    - name: the service account's public key must be set
+      ansible.builtin.assert:
+        that: stage1_ssh_public_key is match('^ssh-ed25519 [A-Za-z0-9+/=]+( |$)')
+        fail_msg: >-
+          Set stage1_ssh_public_key in group_vars/all/connection.yml to the
+          public half of vault_stage1_ssh_private_key.
+        quiet: true
+
+    - name: sudo is installed
+      ansible.builtin.apt:
+        name: sudo
+        state: present
+        update_cache: true
+
+    - name: "{{ stage1_service_user }} exists, with no password"
+      ansible.builtin.user:
+        name: "{{ stage1_service_user }}"
+        comment: "stage 1 Ansible (key only)"
+        shell: /bin/bash
+        password: "!"
+        password_lock: true
+
+    - name: "{{ stage1_service_user }} logs in with the vault key and no other"
+      ansible.posix.authorized_key:
+        user: "{{ stage1_service_user }}"
+        key: "{{ stage1_ssh_public_key }}"
+        exclusive: true
+
+    - name: "{{ stage1_service_user }} has passwordless sudo"
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/{{ stage1_service_user }}
+        content: "{{ stage1_service_user }} ALL=(ALL:ALL) NOPASSWD: ALL\n"
+        mode: "0440"
+        validate: visudo -cf %s
+
+- name: Prove the service account works
+  hosts: proxmox
+  gather_facts: false
+  tasks:
+    - name: log in as {{ stage1_service_user }} with the vault key and become root
+      ansible.builtin.command: id -u
+      register: stage1_whoami
+      changed_when: false
+
+    - name: result
+      ansible.builtin.assert:
+        that: stage1_whoami.stdout == '0'
+        success_msg: >-
+          {{ stage1_service_user }} logs in with the vault key and has root.
+          From now on run playbooks/site.yml.

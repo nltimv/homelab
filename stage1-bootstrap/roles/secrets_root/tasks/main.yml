@@ -1,0 +1,133 @@
+---
+- name: secrets | the age key is on the workstation
+  ansible.builtin.stat:
+    path: "{{ secrets_root_age_key_file }}"
+  delegate_to: localhost
+  become: false
+  register: secrets_key_stat
+
+- name: secrets | stop without it
+  ansible.builtin.assert:
+    that: secrets_key_stat.stat.exists
+    fail_msg: >-
+      {{ secrets_root_age_key_file }} does not exist. Point SOPS_AGE_KEY_FILE
+      at the age key that decrypts homelab-secrets.
+    quiet: true
+
+- name: secrets | the recipient homelab-secrets encrypts to
+  ansible.builtin.set_fact:
+    secrets_recipient: >-
+      {{ lookup('ansible.builtin.file', secrets_root_secrets_repo ~ '/.sops.yaml')
+         | regex_search('age1[0-9a-z]{58}') }}
+
+- name: secrets | the key's directory on the runner
+  ansible.builtin.file:
+    path: "{{ secrets_root_home }}/{{ item }}"
+    state: directory
+    owner: "{{ secrets_root_owner }}"
+    group: "{{ secrets_root_owner }}"
+    mode: "0700"
+  loop: [.config, .config/sops, .config/sops/age, .ssh]
+
+- name: secrets | place the age key
+  ansible.builtin.copy:
+    dest: "{{ secrets_root_home }}/.config/sops/age/keys.txt"
+    content: "{{ lookup('ansible.builtin.file', secrets_root_age_key_file) }}\n"
+    owner: "{{ secrets_root_owner }}"
+    group: "{{ secrets_root_owner }}"
+    mode: "0600"
+  no_log: true
+
+- name: secrets | the key on the runner is the one homelab-secrets encrypts to
+  ansible.builtin.command:
+    argv: [age-keygen, -y, "{{ secrets_root_home }}/.config/sops/age/keys.txt"]
+  register: secrets_runner_recipient
+  changed_when: false
+  check_mode: false
+  failed_when: secrets_recipient not in secrets_runner_recipient.stdout_lines
+
+- name: secrets | pin github.com's host key
+  ansible.builtin.copy:
+    dest: "{{ secrets_root_home }}/.ssh/known_hosts"
+    content: "{{ secrets_root_github_host_key }}\n"
+    owner: "{{ secrets_root_owner }}"
+    group: "{{ secrets_root_owner }}"
+    mode: "0644"
+
+- name: secrets | deploy key for homelab-secrets (made here, never leaves)
+  ansible.builtin.command:
+    argv: [ssh-keygen, -q, -t, ed25519, -N, "", -C, "runner deploy key for homelab-secrets",
+           -f, "{{ secrets_root_home }}/.ssh/homelab-secrets"]
+    creates: "{{ secrets_root_home }}/.ssh/homelab-secrets"
+  become: true
+  become_user: "{{ secrets_root_owner }}"
+
+- name: secrets | ssh uses that key, and the pinned host key, for github.com
+  ansible.builtin.copy:
+    dest: "{{ secrets_root_home }}/.ssh/config"
+    owner: "{{ secrets_root_owner }}"
+    group: "{{ secrets_root_owner }}"
+    mode: "0600"
+    content: |
+      # Managed by stage1-bootstrap.
+      Host github.com
+        IdentityFile {{ secrets_root_home }}/.ssh/homelab-secrets
+        IdentitiesOnly yes
+        UserKnownHostsFile {{ secrets_root_home }}/.ssh/known_hosts
+        StrictHostKeyChecking yes
+        HostKeyAlgorithms ssh-ed25519
+
+- name: secrets | checkout and state directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ secrets_root_owner }}"
+    group: "{{ secrets_root_owner }}"
+    mode: "0750"
+  loop:
+    - "{{ secrets_root_checkout_dir }}"
+    - "{{ secrets_root_tofu_state_dir }}"
+
+- name: secrets | the public repo
+  ansible.builtin.git:
+    repo: "{{ secrets_root_public_repo }}"
+    dest: "{{ secrets_root_checkout_dir }}/homelab"
+    version: "{{ secrets_root_branch }}"
+    update: false
+  become: true
+  become_user: "{{ secrets_root_owner }}"
+
+- name: secrets | can the deploy key read homelab-secrets
+  ansible.builtin.command:
+    argv: [git, ls-remote, --heads, "{{ secrets_root_private_repo }}"]
+  become: true
+  become_user: "{{ secrets_root_owner }}"
+  register: secrets_private_access
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: secrets | the deploy key's public half
+  ansible.builtin.slurp:
+    src: "{{ secrets_root_home }}/.ssh/homelab-secrets.pub"
+  register: secrets_deploy_pub
+  when: secrets_private_access.rc != 0
+
+- name: secrets | add the deploy key on GitHub
+  ansible.builtin.debug:
+    msg:
+      - "The runner cannot read homelab-secrets yet. Add this as a read-only deploy key"
+      - "(homelab-secrets -> Settings -> Deploy keys -> Add deploy key, no write access),"
+      - "then run playbooks/runner.yml again:"
+      - "{{ secrets_deploy_pub.content | b64decode | trim }}"
+  when: secrets_private_access.rc != 0
+
+- name: secrets | the private repo
+  ansible.builtin.git:
+    repo: "{{ secrets_root_private_repo }}"
+    dest: "{{ secrets_root_checkout_dir }}/homelab-secrets"
+    version: "{{ secrets_root_branch }}"
+    update: false
+  become: true
+  become_user: "{{ secrets_root_owner }}"
+  when: secrets_private_access.rc == 0

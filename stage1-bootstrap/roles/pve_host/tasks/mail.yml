@@ -1,0 +1,65 @@
+---
+# Root's mail goes to vault_alert_email through an authenticated relay. That
+# one path carries Proxmox's own notifications (its default target mails
+# root), smartd and ZFS ZED alerts, and unattended-upgrades errors.
+
+- name: pve | root's mail is forwarded to the alert address
+  ansible.builtin.lineinfile:
+    path: /etc/aliases
+    regexp: '^root:'
+    line: "root: {{ pve_mail_root_alias }}"
+  when: pve_mail_root_alias | length > 0
+  notify: newaliases
+
+- name: pve | postfix settings for the relay
+  ansible.builtin.set_fact:
+    pve_postfix_settings:
+      relayhost: "[{{ pve_smtp_relay.host }}]:{{ pve_smtp_relay.port | default(587) }}"
+      smtp_sasl_auth_enable: "yes"
+      smtp_sasl_password_maps: hash:/etc/postfix/sasl_passwd
+      smtp_sasl_security_options: noanonymous
+      smtp_tls_security_level: encrypt
+      smtp_tls_CAfile: /etc/ssl/certs/ca-certificates.crt
+      inet_interfaces: loopback-only
+  when: pve_smtp_relay.host is defined
+
+- name: pve | relay credentials
+  ansible.builtin.copy:
+    dest: /etc/postfix/sasl_passwd
+    mode: "0600"
+    content: "[{{ pve_smtp_relay.host }}]:{{ pve_smtp_relay.port | default(587) }} {{ pve_smtp_relay.user }}:{{ pve_smtp_relay.password }}\n"
+  when: pve_smtp_relay.host is defined
+  register: pve_sasl
+  no_log: true
+
+- name: pve | hash the relay credentials
+  ansible.builtin.command: postmap /etc/postfix/sasl_passwd
+  when: pve_sasl is changed
+  notify: restart postfix
+  changed_when: true
+
+- name: pve | read the current postfix settings
+  ansible.builtin.command:
+    argv: [postconf, -h, "{{ item.key }}"]
+  loop: "{{ (pve_postfix_settings | default({})) | dict2items }}"
+  register: pve_postconf
+  changed_when: false
+  check_mode: false
+
+- name: pve | postfix relays through the smarthost
+  ansible.builtin.command:
+    argv: [postconf, -e, "{{ item.item.key }}={{ item.item.value }}"]
+  loop: "{{ pve_postconf.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  when: item.stdout != item.item.value
+  notify: restart postfix
+  changed_when: true
+
+- name: pve | no relay configured
+  ansible.builtin.debug:
+    msg: >-
+      vault_smtp_relay is not in the vault, so alert mail stays on the host
+      (mail for root lands in /var/mail/root). Add it to have smartd, ZFS and
+      Proxmox alerts reach you.
+  when: pve_smtp_relay.host is not defined

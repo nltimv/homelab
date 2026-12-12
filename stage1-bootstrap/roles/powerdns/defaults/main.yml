@@ -1,0 +1,20 @@
+---
+# netcore: PowerDNS, authoritative for the internal zone and nothing else
+# (§4.6, §5.2). Not a resolver, no DHCP: OPNsense forwards this one zone here.
+
+pdns_zone: "{{ site.internal_zone }}"
+pdns_address: "{{ infra_hosts.netcore.ip }}"
+pdns_nameserver: "ns1.{{ pdns_zone }}"
+
+# HTTP API on :8081, for external-dns (stage 3) and verify.yml. Its key comes
+# from the vault. Who may reach it: the trusted tiers, and VLAN 20 where
+# external-dns runs. The switch only lets VLAN 20 in on 53 and 8081 (stage 0
+# policy), so the two lists agree.
+pdns_api_port: 8081
+pdns_api_key: "{{ vault_pdns_api_key }}"
+pdns_api_allow_from: >-
+  {{ ['127.0.0.1'] + (vlans | selectattr('trusted') | rejectattr('name', 'equalto', 'transit')
+     | map(attribute='subnet') | list) + [vpn.subnet]
+     + (vlans | selectattr('name', 'equalto', 'servers') | map(attribute='subnet') | list) }}
+
+pdns_db: /var/lib/powerdns/pdns.sqlite3

@@ -1,0 +1,25 @@
+---
+# All of stage 1, from a Proxmox install that has been through bootstrap.yml.
+# Idempotent: run it again any time; a second run changes nothing.
+#
+#   ansible-playbook playbooks/validate.yml       # offline, first
+#   ansible-playbook playbooks/site.yml           # stops before risky changes
+#   ansible-playbook playbooks/verify.yml         # the exit criteria
+
+- name: Validate the model
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Proxmox host
+  ansible.builtin.import_playbook: host.yml
+
+- name: Containers
+  ansible.builtin.import_playbook: lxcs.yml
+
+- name: netcore
+  ansible.builtin.import_playbook: netcore.yml
+
+- name: nas
+  ansible.builtin.import_playbook: nas.yml
+
+- name: runner
+  ansible.builtin.import_playbook: runner.yml

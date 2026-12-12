@@ -1,0 +1,37 @@
+---
+- name: lxc | templates already downloaded
+  ansible.builtin.command:
+    argv: [pveam, list, "{{ stage1_lxc_template_storage }}"]
+  register: lxc_local_templates
+  changed_when: false
+  check_mode: false
+
+- name: lxc | pick a local template
+  ansible.builtin.set_fact:
+    lxc_template: >-
+      {{ lxc_local_templates.stdout_lines | map('split') | map('first') | map('basename')
+         | select('match', stage1_lxc_template_regex) | sort | last | default('') }}
+
+- name: lxc | fetch the newest template when none is local
+  when: lxc_template | length == 0
+  block:
+    - name: lxc | refresh the template index
+      ansible.builtin.command: pveam update
+      changed_when: false
+
+    - name: lxc | list available templates
+      ansible.builtin.command:
+        argv: [pveam, available, --section, system]
+      register: lxc_available
+      changed_when: false
+
+    - name: lxc | newest matching template
+      ansible.builtin.set_fact:
+        lxc_template: >-
+          {{ lxc_available.stdout_lines | map('split') | map('last')
+             | select('match', stage1_lxc_template_regex) | sort | last }}
+
+    - name: lxc | download it
+      ansible.builtin.command:
+        argv: [pveam, download, "{{ stage1_lxc_template_storage }}", "{{ lxc_template }}"]
+      changed_when: true

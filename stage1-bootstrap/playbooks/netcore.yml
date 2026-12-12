@@ -1,0 +1,11 @@
+---
+# netcore: authoritative DNS for the internal zone (§5.2).
+
+- name: Known hosts
+  ansible.builtin.import_playbook: _known_hosts.yml
+
+- name: Configure netcore
+  hosts: netcore
+  gather_facts: false
+  roles:
+    - powerdns
