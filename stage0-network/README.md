@@ -63,7 +63,10 @@ the UI at 1am that these playbooks do not know about.
 **On the workstation:**
 
 ```sh
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install -r requirements.yml --force
+# oxlorg.opnsense talks HTTP/2 through httpx, in the Python Ansible runs
+# modules with (on Fedora, the system python3):
+sudo dnf install python3-httpx python3-h2   # or: pip install 'httpx[http2]'
 ln -s ~/code/homelab-secrets/stage0-network/vault.sops.yml group_vars/all/vault.sops.yml
 ```
 
