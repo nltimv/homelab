@@ -16,10 +16,10 @@
 # -----------------------------------------------------------------------------
 
 site:
-  # TODO: set to the real public domain. `internal_zone` is the only zone
-  # `netcore` (PowerDNS) is authoritative for (§4.6); external-dns writes here.
-  domain: example.com
-  internal_zone: internal.example.com
+  # `internal_zone` is the only zone `netcore` (PowerDNS) is authoritative for
+  # (§4.6); external-dns writes here.
+  domain: nltimv.net
+  internal_zone: internal.nltimv.net
 
 # The supernet every VLAN is carved out of. OPNsense needs a static route and a
 # manual outbound NAT rule for exactly this prefix (§4.4) — automatic outbound

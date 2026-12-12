@@ -4,8 +4,15 @@ collections:
   # project moved to the oxlorg namespace; only oxlorg.opnsense is maintained.
   # It now has Kea modules (dhcp_subnet), but roles/opnsense/tasks/dhcp.yml
   # stays on the raw API because it must never rewrite an existing subnet.
-  - name: oxlorg.opnsense
-    version: ">=26.1.0"
+  #
+  # Installed from git, pinned: nat_source on OPNsense 26.7 (its firewall/
+  # source_nat API) is fixed on main (O-X-L/ansible-opnsense#440, #448) but in
+  # no Galaxy release yet; 26.1.11 still calls the old filter API and fails.
+  # Go back to a Galaxy version (`name: oxlorg.opnsense`, `version: ">=…"`)
+  # once one ships with those fixes.
+  - name: https://github.com/O-X-L/ansible-opnsense.git
+    type: git
+    version: c7907a15f115915f65ca5db592b6208ba8baa1b1
   # Decrypts group_vars/all/vault.sops.yml in place, so no plaintext secret
   # ever lands on disk.
   - name: community.sops
