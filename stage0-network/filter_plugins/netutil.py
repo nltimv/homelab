@@ -47,7 +47,14 @@ def usable_hosts(subnet: str) -> int:
     return max(net.num_addresses - 2, 0)
 
 
+def host_cidr(subnet: str, n: int = 1) -> str:
+    """(10.100.98.0/24, 1) -> 10.100.98.1/24: the n-th address, with the prefix"""
+    net = ipaddress.ip_network(subnet, strict=False)
+    return f"{net.network_address + n}/{net.prefixlen}"
+
+
 FILTERS = {
+    "host_cidr": host_cidr,
     "netmask": netmask,
     "wildcard": wildcard,
     "network": network,

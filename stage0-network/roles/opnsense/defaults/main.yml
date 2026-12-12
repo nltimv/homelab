@@ -40,7 +40,8 @@ opnsense_manage_nat: true            # manual outbound NAT for the supernet
 opnsense_manage_rules: true          # transit + WAN filter rules
 opnsense_manage_dns: true            # Unbound override for the internal zone
 opnsense_manage_dhcp: true           # Kea subnets, matched by relay giaddr
-opnsense_manage_wireguard: false     # peers live in the private secrets repo
+# On as soon as the vault holds the router's WireGuard key.
+opnsense_manage_wireguard: "{{ vault_opnsense_wireguard_private_key is defined }}"
 
 # Everything this role creates is tagged with this string in its description,
 # so that objects belonging to the repo are obvious in the UI and can be told
@@ -57,11 +58,19 @@ opnsense_kea_search_path: /api/kea/dhcpv4/searchSubnet
 opnsense_kea_add_path: /api/kea/dhcpv4/addSubnet
 opnsense_kea_reconfigure_path: /api/kea/service/reconfigure
 
-# WireGuard peers: [{ name, public_key, allowed_ips: [...] }]. Keep this in the
-# private secrets repo — a peer public key is not secret, but the peer list is
+# WireGuard (§4.6). The router's key pair and the peer list come from the
+# private secrets repo: a peer public key is not secret, but the peer list is
 # an inventory of who can reach the house.
+#   vault_opnsense_wireguard_peers: [{ name, public_key, address }]
+# `address` is the peer's own tunnel address, inside vpn.subnet.
 opnsense_wireguard_instance: wg0
-opnsense_wireguard_peers: []
+opnsense_wireguard_address: "{{ vpn.subnet | host_cidr(1) }}"
+opnsense_wireguard_private_key: "{{ vault_opnsense_wireguard_private_key | default('') }}"
+opnsense_wireguard_public_key: "{{ vault_opnsense_wireguard_public_key | default('') }}"
+opnsense_wireguard_peers: "{{ vault_opnsense_wireguard_peers | default([]) }}"
+# OPNsense's identifier for the WireGuard interface group, where tunnel
+# traffic is filtered unless wg0 is assigned an interface of its own.
+opnsense_wireguard_rule_interface: wireguard
 
 opnsense_fail_on_drift: true
 

@@ -50,25 +50,3 @@
     state: present
     enabled: true
   notify: opnsense object changed
-
-- name: opnsense | permit WireGuard on the WAN
-  oxlorg.opnsense.rule:
-    interface: "{{ opnsense_wan_interface }}"
-    direction: in
-    action: pass
-    quick: true
-    ip_protocol: inet
-    protocol: UDP
-    source_net: any
-    destination_net: any
-    destination_port: "{{ vpn.listen_port }}"
-    sequence: "{{ opnsense_rule_sequence_base + 950 }}"
-    description: "{{ opnsense_marker }} - WireGuard (§4.6)"
-    # The description is unique per rule and survives a resequence; matching
-    # on it means a changed sequence updates the rule instead of adding one.
-    match_fields: [description]
-    state: present
-    enabled: true
-  # No open port on the WAN for a tunnel this run does not set up.
-  when: opnsense_manage_wireguard | bool
-  notify: opnsense object changed
