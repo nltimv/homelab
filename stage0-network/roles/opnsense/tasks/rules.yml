@@ -6,7 +6,7 @@
 # matched on source subnet — exactly as it was when each VLAN had its own
 # interface on the router.
 
-- name: opnsense | permit {{ item.vlan }} to the internet
+- name: opnsense | permit each VLAN to the internet, per its policy
   oxlorg.opnsense.rule:
     interface: "{{ opnsense_transit_interface }}"
     direction: in
@@ -69,4 +69,6 @@
     match_fields: [description]
     state: present
     enabled: true
+  # No open port on the WAN for a tunnel this run does not set up.
+  when: opnsense_manage_wireguard | bool
   notify: opnsense object changed
