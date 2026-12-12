@@ -64,7 +64,7 @@ the UI at 1am that these playbooks do not know about.
 
 ```sh
 ansible-galaxy collection install -r requirements.yml
-ln -s ~/src/homelab-secrets/stage0-network/vault.sops.yml group_vars/all/vault.sops.yml
+ln -s ~/code/homelab-secrets/stage0-network/vault.sops.yml group_vars/all/vault.sops.yml
 ```
 
 The vault supplies `vault_comware_ssh_user`, `vault_comware_ssh_private_key`,
