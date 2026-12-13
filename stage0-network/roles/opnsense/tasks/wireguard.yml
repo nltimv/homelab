@@ -1,0 +1,99 @@
+---
+# Remote access (§4.6). The tunnel is a trusted tier (§4.5): a peer reaches
+# mgmt, servers and iot exactly as a host on VLAN 40 does. That is why no peer
+# needs a rule of its own and the switch needs no per-peer config: it reaches
+# 10.100.98.0/24 through its default route like any unknown destination, and
+# the supernet NAT rule already covers the tunnel's way out.
+#
+# Keys: the router's key pair and the peer list come from the vault. Each
+# client makes its own key pair; only its public key is ever written down.
+# A peer removed from the list is not deleted here: disable or delete it in
+# the UI (VPN > WireGuard > Peers).
+
+- name: opnsense | WireGuard needs its keys and peers from the vault
+  ansible.builtin.assert:
+    that:
+      - opnsense_wireguard_private_key | length > 0
+      - opnsense_wireguard_public_key | length > 0
+      - opnsense_wireguard_peers | map(attribute='address') | unique | list | length
+        == opnsense_wireguard_peers | length
+      - opnsense_wireguard_peers | map(attribute='address') | map('in_subnet', vpn.subnet)
+        | reject | list | length == 0
+      - (opnsense_wireguard_address | split('/') | first)
+        not in (opnsense_wireguard_peers | map(attribute='address') | list)
+    fail_msg: >-
+      Set vault_opnsense_wireguard_private_key and _public_key (the router's
+      pair, from `wg genkey | tee /dev/stderr | wg pubkey`), and give every
+      entry in vault_opnsense_wireguard_peers its own address inside
+      {{ vpn.subnet }}. See the homelab-secrets vault example.
+    quiet: true
+
+- name: opnsense | WireGuard instance on {{ opnsense_wireguard_address }}
+  oxlorg.opnsense.wireguard_server:
+    name: "{{ opnsense_wireguard_instance }}"
+    private_key: "{{ opnsense_wireguard_private_key }}"
+    public_key: "{{ opnsense_wireguard_public_key }}"
+    allowed_ips: ["{{ opnsense_wireguard_address }}"]
+    port: "{{ vpn.listen_port }}"
+    # Peers link themselves to the instance below; linking from both sides
+    # makes each run undo the other.
+    link_peers: false
+    state: present
+    enabled: true
+  notify: opnsense object changed
+
+- name: opnsense | WireGuard peers
+  oxlorg.opnsense.wireguard_peer:
+    name: "{{ item.name }}"
+    public_key: "{{ item.public_key }}"
+    allowed_ips: ["{{ item.address }}/32"]
+    servers: ["{{ opnsense_wireguard_instance }}"]
+    state: present
+    enabled: true
+  loop: "{{ opnsense_wireguard_peers }}"
+  loop_control:
+    label: "{{ item.name }} ({{ item.address }})"
+  notify: opnsense object changed
+
+- name: opnsense | WireGuard service on
+  oxlorg.opnsense.wireguard_general:
+    enabled: true
+  notify: opnsense object changed
+
+- name: opnsense | permit WireGuard on the WAN
+  oxlorg.opnsense.rule:
+    interface: "{{ opnsense_wan_interface }}"
+    direction: in
+    action: pass
+    quick: true
+    ip_protocol: inet
+    protocol: UDP
+    source_net: any
+    # The WAN address, whatever DHCP gives it.
+    destination_net: "{{ opnsense_wan_interface }}ip"
+    destination_port: "{{ vpn.listen_port }}"
+    sequence: "{{ opnsense_rule_sequence_base + 950 }}"
+    description: "{{ opnsense_marker }} - WireGuard (§4.6)"
+    match_fields: [description]
+    state: present
+    enabled: true
+  notify: opnsense object changed
+
+# Tunnel traffic arrives on OPNsense's WireGuard interface group, which passes
+# nothing by default. Trusted tier: everything, like VLAN 40.
+- name: opnsense | permit the tunnel subnet from WireGuard peers
+  oxlorg.opnsense.rule:
+    interface: "{{ opnsense_wireguard_rule_interface }}"
+    direction: in
+    action: pass
+    quick: true
+    ip_protocol: inet
+    protocol: any
+    source_net: "{{ vpn.subnet }}"
+    destination_net: any
+    sequence: "{{ opnsense_rule_sequence_base + 960 }}"
+    description: "{{ opnsense_marker }} - WireGuard peers, trusted tier"
+    match_fields: [description]
+    state: present
+    enabled: true
+  notify: opnsense object changed

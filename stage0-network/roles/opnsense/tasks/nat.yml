@@ -1,0 +1,22 @@
+---
+# Automatic outbound NAT only covers *directly connected* networks. With the
+# router in a /30 transit VLAN that means the real VLANs get no internet at all
+# until this rule exists — and the symptom is "DNS works, nothing else does",
+# which sends you looking at the switch for an hour (§4.4).
+
+#
+# OPNsense only applies and lists manual rules when Firewall > NAT > Source NAT
+# is in `hybrid` or `advanced` mode; in `automatic` this task fails.
+
+- name: opnsense | manual outbound NAT for {{ supernet }}
+  oxlorg.opnsense.nat_source:
+    interface: "{{ opnsense_wan_interface }}"
+    source_net: "{{ supernet }}"
+    destination_net: any
+    # The WAN address, whatever DHCP gives it: OPNsense names an interface's
+    # own address `<interface>ip`.
+    target: "{{ opnsense_wan_interface }}ip"
+    description: "{{ opnsense_marker }} - outbound NAT for every VLAN"
+    match_fields: [description]
+    state: present
+  notify: opnsense object changed

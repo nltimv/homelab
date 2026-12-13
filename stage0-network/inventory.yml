@@ -1,0 +1,24 @@
+---
+# Two devices, both addressed from network.yml so that an address is never
+# written twice. Neither is reached with a normal Ansible connection:
+#   - the switch is driven by ssh/scp commands run from this workstation
+#   - the router is driven by its REST API
+# so every play here runs with `connection: local`.
+all:
+  children:
+    network:
+      children:
+        switches:
+          hosts:
+            sw-core:
+              ansible_host: "{{ infra_hosts.switch.ip }}"
+              # Its SSH host key (public), pinned: the playbooks trust this
+              # key and no other, whatever ~/.ssh/known_hosts says.
+              comware_ssh_host_key: "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBI8MksCzPzH52dIVRlka2UqG0YYdouFyW/a898M/6xFoBLTGVxf4EOuoOy77rPnGEatleEN4ph9LLaKnrdnpx5g="
+        routers:
+          hosts:
+            opnsense:
+              ansible_host: "{{ infra_hosts.opnsense.ip }}"
+              # The name on the GUI's Let's Encrypt certificate; the API is
+              # called by this name so the certificate verifies.
+              opnsense_api_host: router.nltimv.net
