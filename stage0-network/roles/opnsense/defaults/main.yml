@@ -62,8 +62,8 @@ opnsense_kea_reconfigure_path: /api/kea/service/reconfigure
 
 # Dynamic DNS: the public name WireGuard peers dial. The A record must exist
 # in the Cloudflare zone already (DNS only); ddclient only updates it.
-opnsense_ddns_hostname: ddns.nltimv.com
-opnsense_ddns_zone: nltimv.com
+opnsense_ddns_zone: "{{ site.public_domain }}"
+opnsense_ddns_hostname: "ddns.{{ opnsense_ddns_zone }}"
 opnsense_ddns_cloudflare_token: "{{ vault_opnsense_cloudflare_ddns_token | default('') }}"
 opnsense_ddns_checkip: web_cloudflare   # ask Cloudflare's trace endpoint for the public IP
 opnsense_ddns_ttl: 300

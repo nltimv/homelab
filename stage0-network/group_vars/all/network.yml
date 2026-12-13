@@ -16,9 +16,12 @@
 # -----------------------------------------------------------------------------
 
 site:
-  # `internal_zone` is the only zone `netcore` (PowerDNS) is authoritative for
-  # (§4.6); external-dns writes here.
+  # Two domains: `domain` is the internal one (the router's certificate,
+  # `internal_zone`), `public_domain` the one external-facing services and the
+  # dynamic DNS name live in. `internal_zone` is the only zone `netcore`
+  # (PowerDNS) is authoritative for (§4.6); external-dns writes here.
   domain: nltimv.net
+  public_domain: nltimv.com
   internal_zone: internal.nltimv.net
 
 # The supernet every VLAN is carved out of. OPNsense needs a static route and a
