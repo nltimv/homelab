@@ -21,7 +21,7 @@
 
 - name: opnsense | find the dynamic DNS account
   ansible.builtin.uri:
-    url: "{{ opnsense_url }}/api/dynamicdns/accounts/search_item"
+    url: "{{ opnsense_url }}/api/dyndns/accounts/search_item"
     method: POST
     body_format: json
     body: {}
@@ -77,7 +77,7 @@
 - name: opnsense | write the dynamic DNS account
   ansible.builtin.uri:
     url: >-
-      {{ opnsense_url }}/api/dynamicdns/accounts/{{ 'add_item'
+      {{ opnsense_url }}/api/dyndns/accounts/{{ 'add_item'
          if opnsense_ddns_existing | length == 0
          else 'set_item/' ~ opnsense_ddns_existing[0].uuid }}
     method: POST
@@ -89,14 +89,26 @@
     validate_certs: "{{ opnsense_ssl_verify }}"
   register: opnsense_ddns_written
   changed_when: true
-  # A rejected object comes back as HTTP 200 with a `validations` map.
-  failed_when: opnsense_ddns_written.json.result | default('') != 'saved'
+  # The request carries the token, so the result stays hidden here and the
+  # next task reports the outcome.
+  failed_when: false
   no_log: true
   when: opnsense_ddns_drift is changed and not ansible_check_mode
 
+# A rejected object comes back as HTTP 200 with a `validations` map, which
+# names fields only, never their values.
+- name: opnsense | the dynamic DNS account was saved
+  ansible.builtin.assert:
+    that: opnsense_ddns_written.json.result | default('') == 'saved'
+    fail_msg: >-
+      OPNsense did not save the account: HTTP {{ opnsense_ddns_written.status | default('?') }},
+      {{ opnsense_ddns_written.json | default({}) | to_json }}
+    quiet: true
+  when: opnsense_ddns_written is not skipped
+
 - name: opnsense | dynamic DNS service on
   ansible.builtin.uri:
-    url: "{{ opnsense_url }}/api/dynamicdns/settings/set"
+    url: "{{ opnsense_url }}/api/dyndns/settings/set"
     method: POST
     body_format: json
     body:
@@ -114,7 +126,7 @@
 
 - name: opnsense | apply the dynamic DNS configuration
   ansible.builtin.uri:
-    url: "{{ opnsense_url }}/api/dynamicdns/service/reconfigure"
+    url: "{{ opnsense_url }}/api/dyndns/service/reconfigure"
     method: POST
     body_format: json
     body: {}
