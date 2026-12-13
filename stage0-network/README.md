@@ -73,7 +73,14 @@ ln -s ~/code/homelab-secrets/stage0-network/vault.sops.yml group_vars/all/vault.
 The vault supplies `vault_comware_ssh_user`, `vault_comware_ssh_private_key`,
 `vault_opnsense_api_key` and `vault_opnsense_api_secret`, and for WireGuard
 `vault_opnsense_wireguard_private_key`, `vault_opnsense_wireguard_public_key`
-and `vault_opnsense_wireguard_peers`.
+and `vault_opnsense_wireguard_peers`, and for dynamic DNS
+`vault_opnsense_cloudflare_ddns_token`.
+
+Dynamic DNS is managed once that token is in the vault: the `os-ddclient`
+plugin keeps `ddns.nltimv.com` (zone `nltimv.com`) on the WAN address through
+Cloudflare's API. The token needs only *Zone > DNS > Edit* on that zone, and
+the A record must already exist there, DNS only (not proxied): ddclient
+updates records but never creates them.
 
 WireGuard is managed once the router's private key is in the vault: the
 `wg0` instance on the first address of `vpn.subnet`, the service, the peers,
@@ -81,7 +88,7 @@ UDP `vpn.listen_port` on the WAN and a pass rule for the tunnel. Each peer is
 `{ name, public_key, address }`, with its own address inside `vpn.subnet`;
 the device makes its own key pair and only the public half goes in the vault.
 Its client config: `Address = <address>/32`, the router's public key,
-`Endpoint = <public name>:51820`, and `AllowedIPs = 10.100.0.0/16` for
+`Endpoint = ddns.nltimv.com:51820`, and `AllowedIPs = 10.100.0.0/16` for
 split tunnel. A peer dropped from the list is not deleted; remove it in the
 UI.
 

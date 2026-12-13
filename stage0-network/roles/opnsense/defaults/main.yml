@@ -40,6 +40,8 @@ opnsense_manage_nat: true            # manual outbound NAT for the supernet
 opnsense_manage_rules: true          # transit + WAN filter rules
 opnsense_manage_dns: true            # Unbound override for the internal zone
 opnsense_manage_dhcp: true           # Kea subnets, matched by relay giaddr
+# On as soon as the vault holds the Cloudflare token (see tasks/ddns.yml).
+opnsense_manage_ddns: "{{ vault_opnsense_cloudflare_ddns_token is defined }}"
 # On as soon as the vault holds the router's WireGuard key.
 opnsense_manage_wireguard: "{{ vault_opnsense_wireguard_private_key is defined }}"
 
@@ -57,6 +59,16 @@ opnsense_supernet_alias: homelab_supernet
 opnsense_kea_search_path: /api/kea/dhcpv4/searchSubnet
 opnsense_kea_add_path: /api/kea/dhcpv4/addSubnet
 opnsense_kea_reconfigure_path: /api/kea/service/reconfigure
+
+# Dynamic DNS: the public name WireGuard peers dial. The A record must exist
+# in the Cloudflare zone already (DNS only); ddclient only updates it.
+opnsense_ddns_hostname: ddns.nltimv.com
+opnsense_ddns_zone: nltimv.com
+opnsense_ddns_cloudflare_token: "{{ vault_opnsense_cloudflare_ddns_token | default('') }}"
+opnsense_ddns_checkip: web_cloudflare   # ask Cloudflare's trace endpoint for the public IP
+opnsense_ddns_ttl: 300
+opnsense_ddns_description: "{{ opnsense_marker }} - {{ opnsense_ddns_hostname }}"
+opnsense_ddns_rotate_token: false     # true for one run after changing the token
 
 # WireGuard (§4.6). The router's key pair and the peer list come from the
 # private secrets repo: a peer public key is not secret, but the peer list is

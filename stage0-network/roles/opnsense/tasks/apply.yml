@@ -26,3 +26,7 @@
 - name: opnsense | WireGuard
   ansible.builtin.import_tasks: wireguard.yml
   when: opnsense_manage_wireguard | bool
+
+- name: opnsense | dynamic DNS for the WAN address
+  ansible.builtin.import_tasks: ddns.yml
+  when: opnsense_manage_ddns | bool

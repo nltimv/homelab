@@ -1,0 +1,126 @@
+---
+# Dynamic DNS: keep {{ opnsense_ddns_hostname }} pointing at the WAN address,
+# so WireGuard peers have a stable endpoint. Uses the os-ddclient plugin's
+# native Cloudflare backend with a scoped API token (Zone > DNS > Edit on the
+# one zone) from the vault.
+#
+# Cloudflare's backend only updates records: the A record must already exist
+# in the zone (any address, DNS only / not proxied - WireGuard is UDP).
+#
+# The plugin has no collection module, so this drives its REST API directly,
+# add-if-missing like dhcp.yml. An existing account (matched on its
+# description) is corrected when its service, hostname or zone differ; the
+# token is write-only in the API, so a changed token needs
+# opnsense_ddns_rotate_token=true for one run.
+
+- name: opnsense | os-ddclient plugin
+  oxlorg.opnsense.package:
+    name: os-ddclient
+    action: install
+  notify: opnsense object changed
+
+- name: opnsense | find the dynamic DNS account
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/dynamicdns/accounts/search_item"
+    method: POST
+    body_format: json
+    body: {}
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+    status_code: [200, 404]
+  register: opnsense_ddns_search
+  changed_when: false
+  check_mode: false
+
+- name: opnsense | compare it with the model
+  ansible.builtin.set_fact:
+    opnsense_ddns_plugin_missing: "{{ opnsense_ddns_search.status == 404 }}"
+    opnsense_ddns_existing: >-
+      {{ (opnsense_ddns_search.json | default({})).rows | default([])
+         | selectattr('description', 'equalto', opnsense_ddns_description) | list }}
+    opnsense_ddns_account:
+      account:
+        enabled: "1"
+        service: cloudflare
+        username: ""
+        password: "{{ opnsense_ddns_cloudflare_token }}"
+        zone: "{{ opnsense_ddns_zone }}"
+        hostnames: "{{ opnsense_ddns_hostname }}"
+        wildcard: "0"
+        checkip: "{{ opnsense_ddns_checkip }}"
+        interface: "{{ opnsense_wan_interface }}"
+        ttl: "{{ opnsense_ddns_ttl | string }}"
+        force_ssl: "1"
+        description: "{{ opnsense_ddns_description }}"
+
+- name: opnsense | dynamic DNS account differs or is missing
+  ansible.builtin.debug:
+    msg: >-
+      {{ opnsense_ddns_hostname }}: {{ 'os-ddclient is not installed'
+         if opnsense_ddns_plugin_missing else 'no account yet'
+         if opnsense_ddns_existing | length == 0 else 'account differs from the model'
+         if opnsense_ddns_existing[0].service != 'Cloudflare'
+            or opnsense_ddns_existing[0].hostnames != opnsense_ddns_hostname
+         else 'token rotation requested' }}
+  when: >-
+    opnsense_ddns_plugin_missing
+    or opnsense_ddns_existing | length == 0
+    or opnsense_ddns_existing[0].service != 'Cloudflare'
+    or opnsense_ddns_existing[0].hostnames != opnsense_ddns_hostname
+    or opnsense_ddns_rotate_token | bool
+  register: opnsense_ddns_drift
+  changed_when: true
+  notify: opnsense object changed
+
+- name: opnsense | write the dynamic DNS account
+  ansible.builtin.uri:
+    url: >-
+      {{ opnsense_url }}/api/dynamicdns/accounts/{{ 'add_item'
+         if opnsense_ddns_existing | length == 0
+         else 'set_item/' ~ opnsense_ddns_existing[0].uuid }}
+    method: POST
+    body_format: json
+    body: "{{ opnsense_ddns_account }}"
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+  register: opnsense_ddns_written
+  changed_when: true
+  # A rejected object comes back as HTTP 200 with a `validations` map.
+  failed_when: opnsense_ddns_written.json.result | default('') != 'saved'
+  no_log: true
+  when: opnsense_ddns_drift is changed and not ansible_check_mode
+
+- name: opnsense | dynamic DNS service on
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/dynamicdns/settings/set"
+    method: POST
+    body_format: json
+    body:
+      ddclient:
+        general:
+          enabled: "1"
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+  register: opnsense_ddns_settings
+  changed_when: false
+  failed_when: opnsense_ddns_settings.json.result | default('') != 'saved'
+  when: opnsense_ddns_drift is changed and not ansible_check_mode
+
+- name: opnsense | apply the dynamic DNS configuration
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/dynamicdns/service/reconfigure"
+    method: POST
+    body_format: json
+    body: {}
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+  changed_when: true
+  when: opnsense_ddns_drift is changed and not ansible_check_mode
