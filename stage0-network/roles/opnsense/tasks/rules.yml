@@ -27,7 +27,9 @@
   loop_control:
     index_var: loop_index
     label: "{{ item.vlan }} -> internet: {{ item.action }}"
-  notify: opnsense object changed
+  notify:
+    - opnsense object changed
+    - opnsense reload rule
 
 # The rule that makes the /30 work: traffic from every VLAN is sourced from
 # 10.100.0.0/16, not from the transit subnet, so a rule scoped to the /30
@@ -49,4 +51,6 @@
     match_fields: [description]
     state: present
     enabled: true
-  notify: opnsense object changed
+  notify:
+    - opnsense object changed
+    - opnsense reload rule

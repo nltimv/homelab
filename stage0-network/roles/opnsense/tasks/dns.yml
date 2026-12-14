@@ -12,4 +12,6 @@
     description: "{{ opnsense_marker }} - authoritative internal zone"
     state: present
     enabled: true
-  notify: opnsense object changed
+  notify:
+    - opnsense object changed
+    - opnsense reload unbound

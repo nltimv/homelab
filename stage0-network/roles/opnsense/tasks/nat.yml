@@ -19,4 +19,6 @@
     description: "{{ opnsense_marker }} - outbound NAT for every VLAN"
     match_fields: [description]
     state: present
-  notify: opnsense object changed
+  notify:
+    - opnsense object changed
+    - opnsense reload nat_source
