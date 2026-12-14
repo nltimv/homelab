@@ -10,7 +10,9 @@
     content: ["{{ supernet }}"]
     description: "{{ opnsense_marker }}"
     state: present
-  notify: opnsense object changed
+  notify:
+    - opnsense object changed
+    - opnsense reload alias
 
 - name: opnsense | static route {{ supernet }} via the switch
   oxlorg.opnsense.route:
@@ -21,4 +23,6 @@
     # bootstrap is adopted rather than duplicated next to a second gateway.
     match_fields: [network]
     state: present
-  notify: opnsense object changed
+  notify:
+    - opnsense object changed
+    - opnsense reload route

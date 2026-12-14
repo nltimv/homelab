@@ -1,8 +1,18 @@
 ---
-# Notified by every task that would create or change an object on the router.
-# In `apply` runs it just reloads the relevant service; in `verify` runs (which
-# execute the same tasks in check mode) it is what turns "would change" into a
-# failed drift check.
+# `opnsense object changed` is notified by every task that would create or
+# change an object on the router. In `verify` runs (which execute the same
+# tasks in check mode) it is what turns "would change" into a failed drift
+# check; in `apply` runs it does nothing.
+#
+# The collection's modules only *save* an object (`reload` defaults to false),
+# which leaves it pending behind the "Apply changes" banner. Applying is done
+# here instead, once per subsystem that actually changed, so a run that adds
+# five rules reloads the filter once rather than five times.
+#
+# Handlers run in the order they are listed below, not the order they were
+# notified: aliases and the route first (rules refer to them), then WireGuard
+# (its interface group must exist before rules on it load), then NAT, the
+# filter, and Unbound. Kea and ddclient apply themselves in their own tasks.
 
 - name: opnsense object changed
   ansible.builtin.assert:
@@ -12,3 +22,33 @@
       above name the objects that do not match; re-run playbooks/apply.yml to
       reconcile them, or fold an intentional change back into network.yml.
     success_msg: "OPNsense objects converged"
+
+- name: opnsense reload alias
+  oxlorg.opnsense.reload:
+    target: alias
+  when: not opnsense_verify_mode | bool
+
+- name: opnsense reload route
+  oxlorg.opnsense.reload:
+    target: route
+  when: not opnsense_verify_mode | bool
+
+- name: opnsense reload wireguard
+  oxlorg.opnsense.reload:
+    target: wireguard
+  when: not opnsense_verify_mode | bool
+
+- name: opnsense reload nat_source
+  oxlorg.opnsense.reload:
+    target: nat_source
+  when: not opnsense_verify_mode | bool
+
+- name: opnsense reload rule
+  oxlorg.opnsense.reload:
+    target: rule
+  when: not opnsense_verify_mode | bool
+
+- name: opnsense reload unbound
+  oxlorg.opnsense.reload:
+    target: unbound
+  when: not opnsense_verify_mode | bool
