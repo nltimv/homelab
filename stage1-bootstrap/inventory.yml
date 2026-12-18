@@ -14,7 +14,7 @@ all:
           # no other. Read it at the console with
           #   cat /etc/ssh/ssh_host_ed25519_key.pub
           # and paste the first two fields (type and key) here.
-          pve_ssh_host_key: "REPLACE_ME ssh-ed25519 host key of the Proxmox host"
+          pve_ssh_host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINDNjol7juJe0Y7R721WdktuRlxk7pgwJdmiDkarbHVc"
     # Created by playbooks/lxcs.yml; their host keys are read through the
     # Proxmox host with `pct exec`, so they need no entry here.
     lxcs:

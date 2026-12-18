@@ -3,9 +3,13 @@
 
 # The 10G SFP+ port facing the switch's trunk, as `ip -br link` names it.
 # Required by roles/pve_network; there is no default on purpose.
-# pve_bridge_port: enp1s0f0
+pve_bridge_port: eno1np0
 
 # The four SAS drives for hddpool, by stable ID (`ls -l /dev/disk/by-id/`).
 # Only read when the pool does not exist yet, together with
 # -e confirm=create-hddpool.
-pve_hddpool_disks: []
+pve_hddpool_disks:
+  - /dev/disk/by-id/scsi-350000398d839e3f9
+  - /dev/disk/by-id/scsi-3500003999888f885
+  - /dev/disk/by-id/scsi-3500003999888efd5
+  - /dev/disk/by-id/scsi-350000399b84875c9
