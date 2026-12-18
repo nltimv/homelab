@@ -10,7 +10,7 @@
   ansible.builtin.set_fact:
     lxc_template: >-
       {{ lxc_local_templates.stdout_lines | map('split') | map('first') | map('basename')
-         | select('match', stage1_lxc_template_regex) | sort | last | default('') }}
+         | select('match', stage1_lxc_template_regex) | community.general.version_sort | last | default('') }}
 
 - name: lxc | fetch the newest template when none is local
   when: lxc_template | length == 0
@@ -31,7 +31,7 @@
         # name wherever it sits on the line.
         lxc_candidates: >-
           {{ lxc_available.stdout_lines | map('split') | flatten
-             | select('match', stage1_lxc_template_regex) | sort | list }}
+             | select('match', stage1_lxc_template_regex) | community.general.version_sort | list }}
 
     - name: lxc | there is one to download
       ansible.builtin.assert:
