@@ -17,7 +17,11 @@
 
 - name: pve | the cluster has the expected name
   ansible.builtin.assert:
-    that: pve_cluster.rc != 0 or (pve_cluster.stdout is search('Name:\s+' ~ pve_cluster_name ~ '\b'))
+    # \b inside a Jinja string is a backspace, not a word boundary: match the
+    # whole line instead.
+    that: >-
+      pve_cluster.rc != 0 or
+      (pve_cluster.stdout is search('(?m)^Name:\s+' ~ (pve_cluster_name | regex_escape) ~ '\s*$'))
     fail_msg: >-
       The node is already in a cluster that is not named {{ pve_cluster_name }}.
       Set pve_cluster_name to the existing name; a cluster cannot be renamed.
