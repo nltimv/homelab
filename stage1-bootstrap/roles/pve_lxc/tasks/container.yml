@@ -3,6 +3,11 @@
   ansible.builtin.set_fact:
     lxc_vmid: "{{ lxc.value.vmid | string }}"
     lxc_vlan: "{{ vlans | selectattr('id', 'equalto', infra_hosts[lxc.key].vlan) | first }}"
+    # nesting=1 lets systemd in the container set up its own namespaces.
+    # mount=nfsd;rpc_pipefs is Proxmox's own way to let a (privileged)
+    # container mount what the kernel NFS server needs: it adds exactly those
+    # mounts to the AppArmor profile Proxmox generates.
+    lxc_features: "nesting=1{{ ',mount=nfsd;rpc_pipefs' if lxc.value.nfsd | default(false) else '' }}"
 
 - name: "lxc | {{ lxc.key }}: its NIC"
   ansible.builtin.set_fact:
@@ -44,7 +49,7 @@
           '--nameserver', stage1_lxc_nameserver,
           '--searchdomain', stage1_lxc_searchdomain,
           '--unprivileged', '1' if lxc.value.unprivileged else '0',
-          '--features', 'nesting=1',
+          '--features', lxc_features,
           '--onboot', '1',
           '--timezone', 'host',
           '--ssh-public-keys', pve_lxc_key_file] }}
@@ -90,15 +95,25 @@
   register: lxc_mounts
   changed_when: true
 
-- name: "lxc | {{ lxc.key }}: AppArmor profile for nfsd"
+# Earlier versions pinned a custom AppArmor profile; it replaced the one
+# Proxmox generates and broke systemd inside. The features above do the job.
+- name: "lxc | {{ lxc.key }}: no custom AppArmor profile"
   ansible.builtin.lineinfile:
     path: /etc/pve/lxc/{{ lxc_vmid }}.conf
     regexp: '^lxc\.apparmor\.profile:'
-    line: "lxc.apparmor.profile: {{ pve_lxc_nfsd_profile }}"
-    insertbefore: '^\['
+    state: absent
     unsafe_writes: true
-  when: lxc.value.nfsd | default(false)
   register: lxc_apparmor
+
+- name: "lxc | {{ lxc.key }}: features"
+  ansible.builtin.command:
+    argv: [pct, set, "{{ lxc_vmid }}", --features, "{{ lxc_features }}"]
+  when: >-
+    lxc_config.rc == 0 and not (
+      lxc_config.stdout is search('(?m)^features: .*nesting=1') and
+      ((not (lxc.value.nfsd | default(false))) or lxc_config.stdout is search('(?m)^features: .*mount=nfsd;rpc_pipefs')))
+  register: lxc_features_set
+  changed_when: true
 
 - name: "lxc | {{ lxc.key }}: is it running"
   ansible.builtin.command:
@@ -113,7 +128,7 @@
     argv: [pct, reboot, "{{ lxc_vmid }}"]
   when:
     - lxc_status.stdout is search('running')
-    - lxc_mounts is changed or lxc_apparmor is changed
+    - lxc_mounts is changed or lxc_apparmor is changed or lxc_features_set is changed
   changed_when: true
 
 - name: "lxc | {{ lxc.key }}: start"

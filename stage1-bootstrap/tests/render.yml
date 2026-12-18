@@ -27,7 +27,7 @@
     - name: role defaults the templates use
       ansible.builtin.include_vars:
         file: "{{ playbook_dir }}/../roles/{{ item }}/defaults/main.yml"
-      loop: [pve_network, pve_api, powerdns, semaphore, nas, pve_lxc]
+      loop: [pve_network, pve_api, powerdns, semaphore, nas]
 
     - name: the network model
       ansible.builtin.include_tasks: "{{ playbook_dir }}/../roles/pve_network/tasks/model.yml"
@@ -43,7 +43,6 @@
         - { role: powerdns, src: homelab.conf.j2 }
         - { role: semaphore, src: config.json.j2 }
         - { role: nas, src: smb.conf.j2 }
-        - { role: pve_lxc, src: nfsd-profile.j2 }
       loop_control:
         label: "{{ item.src }}"
 

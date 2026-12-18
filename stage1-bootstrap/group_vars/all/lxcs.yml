@@ -6,7 +6,7 @@
 #   vmid           Proxmox ID; also how the host finds the container
 #   disk           GiB on stage1_lxc_storage (the ssdpool storage)
 #   unprivileged   false only where the kernel demands it (nas: nfsd)
-#   nfsd           allow the kernel NFS server (custom AppArmor profile)
+#   nfsd           allow the kernel NFS server (features: mount=nfsd;rpc_pipefs)
 #   mounts         host paths bind-mounted into the container
 
 stage1_lxcs:
@@ -30,8 +30,8 @@ stage1_lxcs:
     memory: 1024
     disk: 10
     # The kernel NFS server cannot run in an unprivileged container: nfsd
-    # lives in the host kernel and needs real root. The AppArmor profile
-    # below still confines what it may mount. Samba alone would not need it.
+    # lives in the host kernel and needs real root. AppArmor still confines
+    # it to the default mounts plus nfsd and rpc_pipefs. Samba alone would not need it.
     unprivileged: false
     nfsd: true
     mounts:

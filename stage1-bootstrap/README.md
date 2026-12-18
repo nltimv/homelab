@@ -145,8 +145,8 @@ Each piece can be run on its own: `host.yml`, `lxcs.yml`, `netcore.yml`,
 - **The containers resolve through OPNsense** and use the switch SVI of their
   VLAN as gateway, exactly like any other host. netcore is not a resolver.
 - **`nas` is privileged.** The kernel NFS server cannot run in an unprivileged
-  container. A custom AppArmor profile (`lxc-container-homelab-nfsd`) adds only
-  the `nfsd` and `rpc_pipefs` mounts to the stock profile. Its UIDs are the
+  container. Its `mount=nfsd;rpc_pipefs` feature adds only those two mounts to
+  the AppArmor profile Proxmox generates for it. Its UIDs are the
   host's, so household accounts get fixed UIDs (from the vault) and files on
   `hddpool/nas` carry the same owner on the host.
 - **The host firewall mirrors the switch.** `cluster.fw` lets the trusted tiers
@@ -178,6 +178,6 @@ Each piece can be run on its own: `host.yml`, `lxcs.yml`, `netcore.yml`,
 |---|---|---|
 | 1 | The PERC shows the SAS drives raw (§12 #5) | `hddpool` creation |
 | 2 | The existing `ssdpool` storage's volblocksize (§12 #6) | `verify.yml` lists volumes under 16K; they keep it until moved |
-| 3 | A privileged container with the nfsd AppArmor profile runs `nfs-server` on this kernel | `nas.yml` |
+| 3 | A privileged container with `mount=nfsd;rpc_pipefs` runs `nfs-server` on this kernel | `nas.yml` |
 | 4 | `pveum` privilege names match PVE 9 (`VM.GuestAgent.Audit`, `Mapping.*`) | `pve_api` role creation fails loudly if not |
 | 5 | Debian 13's `pdns-server` reads `/etc/powerdns/pdns.d/` | `netcore.yml` |

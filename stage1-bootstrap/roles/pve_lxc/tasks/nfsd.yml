@@ -10,14 +10,9 @@
     name: nfsd
     state: present
 
-- name: lxc | AppArmor profile allowing the nfsd mounts
-  ansible.builtin.template:
-    src: nfsd-profile.j2
-    dest: /etc/apparmor.d/lxc/{{ pve_lxc_nfsd_profile }}
-    mode: "0644"
-  register: lxc_profile
-
-- name: lxc | load it
-  ansible.builtin.command: apparmor_parser -r /etc/apparmor.d/lxc-containers
-  when: lxc_profile is changed
-  changed_when: true
+# The containers' own features (mount=nfsd;rpc_pipefs) replace the custom
+# profile earlier versions installed here.
+- name: lxc | no custom nfsd AppArmor profile
+  ansible.builtin.file:
+    path: /etc/apparmor.d/lxc/lxc-container-homelab-nfsd
+    state: absent
