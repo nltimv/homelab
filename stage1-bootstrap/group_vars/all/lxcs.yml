@@ -43,7 +43,7 @@ stage1_lxc_storage: "{{ pve_ssd_storage }}"
 
 # Debian 13 standard template; the newest one matching this is used when a
 # container is first created.
-stage1_lxc_template_regex: '^debian-13-standard_[0-9.]+-[0-9]+_amd64\.tar\.zst$'
+stage1_lxc_template_regex: '^debian-13-standard_.*\.tar\.(zst|xz|gz)$'
 stage1_lxc_template_storage: local
 
 # Containers resolve through OPNsense, like every other host (§4.6).

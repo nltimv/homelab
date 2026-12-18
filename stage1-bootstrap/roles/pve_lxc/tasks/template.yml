@@ -25,11 +25,25 @@
       register: lxc_available
       changed_when: false
 
+    - name: lxc | matching templates
+      ansible.builtin.set_fact:
+        lxc_candidates: >-
+          {{ lxc_available.stdout_lines | map('split') | map('last')
+             | select('match', stage1_lxc_template_regex) | sort | list }}
+
+    - name: lxc | there is one to download
+      ansible.builtin.assert:
+        that: lxc_candidates | length > 0
+        fail_msg: |
+          No template in `pveam available --section system` matches
+          stage1_lxc_template_regex ({{ stage1_lxc_template_regex }}). Set it in
+          group_vars/all/lxcs.yml to match one of:
+          {{ lxc_available.stdout_lines | map('split') | map('last') | join('\n') }}
+        quiet: true
+
     - name: lxc | newest matching template
       ansible.builtin.set_fact:
-        lxc_template: >-
-          {{ lxc_available.stdout_lines | map('split') | map('last')
-             | select('match', stage1_lxc_template_regex) | sort | last }}
+        lxc_template: "{{ lxc_candidates | last }}"
 
     - name: lxc | download it
       ansible.builtin.command:
