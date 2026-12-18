@@ -29,7 +29,7 @@ ansible_ssh_common_args: >-
 # authorized for npa_homelab on the Proxmox host and for root in each
 # container (injected by `pct create`). Generate the pair with:
 #   ssh-keygen -t ed25519 -N '' -C npa_homelab@stage1 -f /tmp/npa_homelab_stage1
-stage1_ssh_public_key: "REPLACE_ME ssh-ed25519 public key of npa_homelab@stage1"
+stage1_ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBrKtK4ybVblFsHWVHNW3Nz8kvhD3vrBXBdkRKbym66O npa_homelab@stage1"
 
 # The key-only account Ansible logs in to the Proxmox host as. It has
 # passwordless sudo and no password at all; playbooks/bootstrap.yml creates
