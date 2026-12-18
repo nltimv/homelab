@@ -12,8 +12,14 @@
       {{ lxc_local_templates.stdout_lines | map('split') | map('first') | map('basename')
          | select('match', stage1_lxc_template_regex) | community.general.version_sort | last | default('') }}
 
+# A block's `when` is re-evaluated for every task in it, so it must not test
+# lxc_template, which the block itself sets: the download would be skipped.
+- name: lxc | is a download needed
+  ansible.builtin.set_fact:
+    lxc_template_missing: "{{ lxc_template | length == 0 }}"
+
 - name: lxc | fetch the newest template when none is local
-  when: lxc_template | length == 0
+  when: lxc_template_missing
   block:
     - name: lxc | refresh the template index
       ansible.builtin.command: pveam update
