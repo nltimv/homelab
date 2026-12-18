@@ -50,4 +50,24 @@
     - name: lxc | download it
       ansible.builtin.command:
         argv: [pveam, download, "{{ stage1_lxc_template_storage }}", "{{ lxc_template }}"]
+      register: lxc_download
       changed_when: true
+
+    - name: lxc | read the local templates again
+      ansible.builtin.command:
+        argv: [pveam, list, "{{ stage1_lxc_template_storage }}"]
+      register: lxc_local_after
+      changed_when: false
+
+    - name: lxc | the download landed where pct create will look
+      ansible.builtin.assert:
+        that: >-
+          (stage1_lxc_template_storage ~ ':vztmpl/' ~ lxc_template)
+          in (lxc_local_after.stdout_lines | map('split') | map('first') | list)
+        fail_msg: |
+          pveam download exited {{ lxc_download.rc }} but
+          {{ stage1_lxc_template_storage }}:vztmpl/{{ lxc_template }} is not in
+          `pveam list {{ stage1_lxc_template_storage }}`. pveam said:
+          {{ lxc_download.stdout }}
+          {{ lxc_download.stderr }}
+        quiet: true
