@@ -27,8 +27,10 @@
 
     - name: lxc | matching templates
       ansible.builtin.set_fact:
+        # Columns are section, name and (since PVE 9) architecture: match the
+        # name wherever it sits on the line.
         lxc_candidates: >-
-          {{ lxc_available.stdout_lines | map('split') | map('last')
+          {{ lxc_available.stdout_lines | map('split') | flatten
              | select('match', stage1_lxc_template_regex) | sort | list }}
 
     - name: lxc | there is one to download
@@ -38,7 +40,7 @@
           No template in `pveam available --section system` matches
           stage1_lxc_template_regex ({{ stage1_lxc_template_regex }}). Set it in
           group_vars/all/lxcs.yml to match one of:
-          {{ lxc_available.stdout_lines | map('split') | map('last') | join('\n') }}
+          {{ lxc_available.stdout_lines | map('split') | flatten | select('search', 'standard_') | join(', ') }}
         quiet: true
 
     - name: lxc | newest matching template
