@@ -50,7 +50,7 @@
     msg: >-
       {{ consumer.user }}!{{ consumer.token }} exists on the host, but
       {{ api_secret_stat.stat.path }} does not. If the secrets repo lives
-      elsewhere set pve_api_secrets_repo; otherwise re-issue it with
+      elsewhere pass -e stage1_secrets_repo=<path>; otherwise re-issue it with
       -e pve_api_rotate={{ consumer.name }} (whatever uses the old one stops
       working).
   when: api_token_exists and not api_token_rotate and not api_secret_stat.stat.exists
@@ -83,6 +83,15 @@
     | selectattr('ugid', 'equalto', item.ugid) | selectattr('roleid', 'equalto', consumer.role)
     | list | length == 0
   changed_when: true
+
+- name: "api | {{ consumer.name }}: the token directory exists in the secrets repo"
+  ansible.builtin.file:
+    path: "{{ pve_api_secrets_dir }}"
+    state: directory
+    mode: "0755"
+  when: api_new_token is changed and consumer.store == 'secrets_repo'
+  delegate_to: localhost
+  become: false
 
 - name: "api | {{ consumer.name }}: write the secret into the secrets repo, encrypted"
   community.sops.sops_encrypt:

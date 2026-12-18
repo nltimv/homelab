@@ -69,9 +69,10 @@ pve_api_consumers:
     role: PVEAuditor          # built in
     store: host
 
-# Where `secrets_repo` tokens are written, on the workstation. The default is
-# where homelab-secrets' README checks it out, next to this repo.
-pve_api_secrets_repo: "{{ lookup('env', 'HOME') }}/code/homelab-secrets"
+# Where `secrets_repo` tokens are written, on the workstation: the
+# homelab-secrets checkout the vault symlink points into
+# (group_vars/all/paths.yml).
+pve_api_secrets_repo: "{{ stage1_secrets_repo }}"
 pve_api_secrets_dir: "{{ pve_api_secrets_repo }}/stage1-bootstrap/pve-api-tokens"
 
 # A token that exists on the host but whose secret is nowhere to be found is

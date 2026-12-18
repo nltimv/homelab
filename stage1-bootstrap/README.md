@@ -127,8 +127,9 @@ Each piece can be run on its own: `host.yml`, `lxcs.yml`, `netcore.yml`,
 ### What you do by hand after the first run
 
 - **Commit the API tokens.** `pve_api` writes the OpenTofu and CSI tokens
-  straight into `homelab-secrets/stage1-bootstrap/pve-api-tokens/*.sops.yml`,
-  encrypted (only the age public key is needed). Commit them there.
+  straight into `stage1-bootstrap/pve-api-tokens/*.sops.yml` of the
+  homelab-secrets checkout the vault symlink points into, encrypted (only the
+  age public key is needed). Commit them there.
 - **Add the runner's deploy key.** `runner.yml` prints a public key; add it to
   homelab-secrets as a read-only deploy key and run `runner.yml` again so the
   runner checks out the private repo.

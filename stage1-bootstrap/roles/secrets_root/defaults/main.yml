@@ -10,7 +10,7 @@ secrets_root_age_key_file: >-
 
 # The workstation's homelab-secrets checkout, to check the key against the
 # recipient in its .sops.yaml.
-secrets_root_secrets_repo: "{{ pve_api_secrets_repo | default(lookup('env', 'HOME') ~ '/code/homelab-secrets') }}"
+secrets_root_secrets_repo: "{{ stage1_secrets_repo }}"
 
 secrets_root_owner: semaphore
 secrets_root_home: /var/lib/semaphore

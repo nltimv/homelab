@@ -1,4 +1,22 @@
 ---
+# Check where token secrets will be written BEFORE issuing any: Proxmox
+# shows a secret once, so a token issued with nowhere to put it is lost.
+- name: api | the secrets repo checkout is where the vault symlink says
+  ansible.builtin.stat:
+    path: "{{ pve_api_secrets_repo }}/.sops.yaml"
+  delegate_to: localhost
+  become: false
+  register: api_sops_config
+
+- name: api | stop before issuing tokens with nowhere to keep them
+  ansible.builtin.assert:
+    that: api_sops_config.stat.exists
+    fail_msg: >-
+      {{ pve_api_secrets_repo }}/.sops.yaml does not exist, so new API token
+      secrets could not be saved. Point group_vars/all/vault.sops.yml at the
+      homelab-secrets checkout, or pass -e stage1_secrets_repo=<path>.
+    quiet: true
+
 - name: api | read roles, users and ACLs
   ansible.builtin.command:
     argv: [pveum, "{{ item }}", list, --output-format, json]
