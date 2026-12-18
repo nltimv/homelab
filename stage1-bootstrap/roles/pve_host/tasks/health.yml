@@ -1,0 +1,52 @@
+---
+# SMART monitoring and ZFS event mail (§5.1). Scrubs are already scheduled by
+# zfsutils-linux (second Sunday of the month, every pool); that is checked
+# here rather than duplicated.
+
+- name: pve | smartd watches every disk
+  ansible.builtin.copy:
+    dest: /etc/smartd.conf
+    mode: "0644"
+    content: |
+      # Managed by stage1-bootstrap.
+      {{ pve_smartd_devicescan }}
+  notify: restart smartd
+
+- name: pve | smartd runs
+  ansible.builtin.service:
+    name: smartmontools
+    state: started
+    enabled: true
+
+- name: pve | ZED mails root on pool events
+  ansible.builtin.lineinfile:
+    path: /etc/zfs/zed.d/zed.rc
+    regexp: '^#?{{ item.key }}='
+    line: '{{ item.key }}="{{ item.value }}"'
+  loop:
+    - { key: ZED_EMAIL_ADDR, value: root }
+    - { key: ZED_NOTIFY_VERBOSE, value: "1" }
+    - { key: ZED_NOTIFY_DATA, value: "1" }
+  loop_control:
+    label: "{{ item.key }}"
+  notify: restart zed
+
+- name: pve | look for the scrub schedule
+  ansible.builtin.stat:
+    path: /etc/cron.d/zfsutils-linux
+  register: pve_scrub_cron
+
+- name: pve | look for the scrub timers
+  ansible.builtin.command: systemctl list-unit-files 'zfs-scrub-monthly@*.timer' --no-legend
+  register: pve_scrub_timers
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: pve | pools are scrubbed on a schedule
+  ansible.builtin.assert:
+    that: pve_scrub_cron.stat.exists or (pve_scrub_timers.stdout | length > 0)
+    fail_msg: >-
+      Neither /etc/cron.d/zfsutils-linux nor a zfs-scrub-monthly timer exists,
+      so nothing scrubs the pools. Reinstall zfsutils-linux or add a timer.
+    quiet: true

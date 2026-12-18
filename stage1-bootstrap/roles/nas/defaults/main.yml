@@ -1,0 +1,34 @@
+---
+# The nas container (§5.4): hddpool/nas, bind-mounted at nas_root, served two
+# ways from the same files — SMB for people, NFS for the cluster's static
+# nfs-nas volumes. Snapshots are ZFS's, on the host; backup to B2 comes with
+# §7.7.
+
+nas_root: /srv/nas
+
+# Household accounts come from the vault, so names stay out of this public
+# repo:
+#   vault_nas_users:
+#     - { name: alice, uid: 2001, password: "..." }
+# Every one is in group `nas` (gid nas_gid) and may use every share below
+# unless the share narrows it.
+nas_users: "{{ vault_nas_users | default([]) }}"
+nas_gid: 2000
+
+# SMB shares: directories under nas_root.
+nas_shares:
+  - name: shared
+    comment: "Household files"
+  - name: media
+    comment: "Media library"
+
+# NFS exports for the cluster (VLAN 20). One export of the whole dataset: a
+# static PV points at a subdirectory. root_squash maps a pod's root to
+# nobody; set fsGroup in pods instead of relying on root.
+nas_nfs_exports:
+  - path: "{{ nas_root }}"
+    clients: "{{ (vlans | selectattr('name', 'equalto', 'servers') | first).subnet }}"
+    options: rw,sync,no_subtree_check,root_squash
+
+# Samba listens on the container's own address only.
+nas_address: "{{ infra_hosts.nas.ip }}"

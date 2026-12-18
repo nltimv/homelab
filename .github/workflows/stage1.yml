@@ -1,0 +1,43 @@
+name: stage1-bootstrap
+
+# Stage 1 reads stage 0's network.yml, so a change to either re-checks it.
+on:
+  push:
+    paths:
+      - "stage1-bootstrap/**"
+      - "stage0-network/group_vars/all/network.yml"
+      - "stage0-network/filter_plugins/**"
+      - ".github/workflows/stage1.yml"
+  pull_request:
+    paths:
+      - "stage1-bootstrap/**"
+      - "stage0-network/group_vars/all/network.yml"
+      - "stage0-network/filter_plugins/**"
+      - ".github/workflows/stage1.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: stage1-bootstrap
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ansible and the collections the playbooks use
+        run: |
+          pip install 'ansible-core>=2.19' pyyaml jinja2
+          ansible-galaxy collection install -r requirements.yml
+
+      - name: Every playbook parses
+        run: for p in playbooks/*.yml tests/render.yml; do ansible-playbook --syntax-check "$p"; done
+
+      - name: The stage 1 model agrees with network.yml
+        run: ansible-playbook playbooks/validate.yml
+
+      - name: Every template renders from network.yml as expected
+        run: ansible-playbook tests/render.yml

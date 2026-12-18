@@ -1,0 +1,94 @@
+---
+# Render every stage 1 template from network.yml, offline, and check the
+# parts derived from it. Run by CI; run it locally with
+#   ansible-playbook tests/render.yml
+# The output lands in .run/render/ for a look.
+
+- name: Render the stage 1 templates
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    out: "{{ stage1_run_dir }}/render"
+    pve_bridge_port: enp1s0f0
+    # Stand-ins for vault values; never real.
+    vault_pdns_api_key: test-api-key
+    vault_semaphore_admin_password: test
+    vault_semaphore_cookie_hash: dGVzdA==
+    vault_semaphore_cookie_encryption: dGVzdA==
+    vault_semaphore_access_key_encryption: dGVzdA==
+  tasks:
+    - name: output directory
+      ansible.builtin.file:
+        path: "{{ out }}"
+        state: directory
+        mode: "0700"
+
+    - name: role defaults the templates use
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../roles/{{ item }}/defaults/main.yml"
+      loop: [pve_network, pve_api, powerdns, semaphore, nas]
+
+    - name: the network model
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../roles/pve_network/tasks/model.yml"
+
+    - name: render
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/{{ item.role }}/templates/{{ item.src }}"
+        dest: "{{ out }}/{{ item.src | regex_replace('\\.j2$', '') }}"
+        mode: "0600"
+      loop:
+        - { role: pve_network, src: interfaces.j2 }
+        - { role: pve_network, src: cluster.fw.j2 }
+        - { role: powerdns, src: homelab.conf.j2 }
+        - { role: semaphore, src: config.json.j2 }
+        - { role: nas, src: smb.conf.j2 }
+      loop_control:
+        label: "{{ item.src }}"
+
+    - name: read them back
+      ansible.builtin.set_fact:
+        r_interfaces: "{{ lookup('file', out ~ '/interfaces') }}"
+        r_fw: "{{ lookup('file', out ~ '/cluster.fw') }}"
+        r_pdns: "{{ lookup('file', out ~ '/homelab.conf') }}"
+        r_sem: "{{ lookup('file', out ~ '/config.json') | from_json }}"
+
+    - name: the bridge carries the host untagged and the trunk's other VLANs tagged
+      ansible.builtin.assert:
+        that:
+          - "'address 10.100.10.41/24' in r_interfaces"
+          - "'gateway 10.100.10.2' in r_interfaces"
+          - "'bridge-ports enp1s0f0' in r_interfaces"
+          - "'bridge-vlan-aware yes' in r_interfaces"
+          - "'bridge-vids 20 50' in r_interfaces"
+
+    - name: the firewall opens exactly the switch's servers->PVE exceptions
+      ansible.builtin.assert:
+        that:
+          - "'enable: 1' in r_fw"
+          - "'10.100.10.0/24' in r_fw and '10.100.40.0/24' in r_fw and '10.100.98.0/24' in r_fw"
+          - "'10.100.99.0/30' not in r_fw"
+          - "'-source 10.100.20.0/24 -p tcp -dport 8006' in r_fw"
+          - "'-source 10.100.20.0/24 -p tcp -dport 9221' in r_fw"
+          - "r_fw is not search('dport 53\\b')"
+
+    - name: PowerDNS listens on netcore and lets VLAN 20 reach the API
+      ansible.builtin.assert:
+        that:
+          - "'local-address=10.100.10.10, 127.0.0.1' in r_pdns"
+          - "'webserver-address=10.100.10.10' in r_pdns"
+          - "r_pdns is search('webserver-allow-from=.*10\\.100\\.20\\.0/24')"
+          - "'ns1.internal.nltimv.net.' in r_pdns"
+
+    - name: Semaphore binds the runner's address
+      ansible.builtin.assert:
+        that:
+          - r_sem.interface == '10.100.10.11'
+          - r_sem.dialect == 'sqlite'
+
+    - name: container NICs - VLAN 10 untagged, VLAN 20 tagged
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/net0.yml"
+      loop: "{{ stage1_lxcs | dict2items }}"
+      loop_control:
+        loop_var: lxc
+        label: "{{ lxc.key }}"

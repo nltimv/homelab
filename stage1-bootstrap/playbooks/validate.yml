@@ -1,0 +1,53 @@
+---
+# Check stage 1's model against network.yml and itself. Contacts nothing, so
+# it is the first thing to run after an edit, and what CI runs.
+
+- name: Validate the stage 1 model
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: the network model is consistent (stage 0's own check)
+      ansible.builtin.command:
+        cmd: "{{ ansible_playbook_python }} {{ playbook_dir }}/../../stage0-network/tools/validate.py"
+      changed_when: false
+
+    - name: exactly one trunk, carrying the Proxmox host's VLAN untagged
+      ansible.builtin.assert:
+        that:
+          - ports | selectattr('type', 'equalto', 'trunk') | list | length == 1
+          - (ports | selectattr('type', 'equalto', 'trunk') | first).pvid == infra_hosts.pve.vlan
+        fail_msg: network.yml needs one trunk port (§4.3) with the PVE host's VLAN as PVID.
+        quiet: true
+
+    - name: container IDs are unique
+      ansible.builtin.assert:
+        that: stage1_lxcs.values() | map(attribute='vmid') | unique | list | length == stage1_lxcs | length
+        fail_msg: Two containers in group_vars/all/lxcs.yml share a vmid.
+        quiet: true
+
+    - name: each container's address is in its VLAN, outside the DHCP and LB pools, and its VLAN reaches the host
+      ansible.builtin.assert:
+        that:
+          - item.key in infra_hosts
+          - infra_hosts[item.key].ip | in_subnet(vlan.subnet)
+          - vlan.dhcp_pool is not defined or not (infra_hosts[item.key].ip | in_range(vlan.dhcp_pool.start, vlan.dhcp_pool.end))
+          - vlan.lb_pool is not defined or not (infra_hosts[item.key].ip | in_range(vlan.lb_pool.start, vlan.lb_pool.end))
+          - vlan.id == trunk.pvid or vlan.id in trunk.permit
+        fail_msg: "{{ item.key }}: its infra_hosts address or VLAN does not fit network.yml."
+        quiet: true
+      loop: "{{ stage1_lxcs | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      vars:
+        vlan: "{{ vlans | selectattr('id', 'equalto', infra_hosts[item.key].vlan | default(-1)) | first | default({'subnet': '0.0.0.0/32', 'id': -1}) }}"
+        trunk: "{{ ports | selectattr('type', 'equalto', 'trunk') | first }}"
+
+    - name: every pinned download carries a SHA-256
+      ansible.builtin.assert:
+        that: item.sha256 is match('^[0-9a-f]{64}$')
+        fail_msg: "{{ item.name }} has no valid sha256 in roles/toolchain/defaults/main.yml."
+        quiet: true
+      loop: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../roles/toolchain/defaults/main.yml') | from_yaml).toolchain_tools }}"
+      loop_control:
+        label: "{{ item.name }}"

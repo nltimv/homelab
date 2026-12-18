@@ -1,0 +1,23 @@
+---
+- name: storage | ARC cap in bytes
+  ansible.builtin.set_fact:
+    storage_arc_max: "{{ (pve_zfs_arc_max_gib | int) * 1024 * 1024 * 1024 }}"
+
+- name: storage | cap the ARC at boot
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/zfs.conf
+    mode: "0644"
+    content: |
+      # Managed by stage1-bootstrap: {{ pve_zfs_arc_max_gib }} GiB.
+      options zfs zfs_arc_max={{ storage_arc_max }}
+  notify: update initramfs
+
+- name: storage | read the running ARC cap
+  ansible.builtin.slurp:
+    src: /sys/module/zfs/parameters/zfs_arc_max
+  register: storage_arc_now
+
+- name: storage | cap the ARC now, without a reboot
+  ansible.builtin.shell: echo {{ storage_arc_max }} > /sys/module/zfs/parameters/zfs_arc_max
+  when: (storage_arc_now.content | b64decode | trim) != storage_arc_max
+  changed_when: true

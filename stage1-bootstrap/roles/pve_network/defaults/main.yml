@@ -1,0 +1,25 @@
+---
+# The host's own network and firewall (§4.3, §5.1). Both can cut the
+# connection this playbook runs over, so both go through tasks/guarded.yml:
+# a dead-man's rollback is armed before anything changes, and only a fresh
+# SSH login afterwards disarms it.
+
+# The 10G SFP+ port facing the switch's trunk (`ip -br link` on the host).
+# No default on purpose: getting it wrong takes the host off the network.
+# pve_bridge_port: enp1s0f0
+
+# Seconds before the rollback restores the previous files if nothing
+# disarms it.
+pve_rollback_delay: 300
+
+# Turn on the Proxmox firewall for the host. Guests are unaffected unless a
+# guest's own NIC has firewall=1; east-west policy stays on the switch.
+pve_firewall_enable: true
+
+# Where the rollback keeps its snapshots.
+pve_rollback_dir: /var/lib/stage1-rollback
+
+# The files guarded.yml owns. `name` is the file name in the staging dirs.
+pve_guarded_files:
+  - { name: interfaces, src: interfaces.j2, dest: /etc/network/interfaces }
+  - { name: cluster.fw, src: cluster.fw.j2, dest: /etc/pve/firewall/cluster.fw }

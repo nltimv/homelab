@@ -1,0 +1,24 @@
+---
+- name: pve | chrony syncs from OPNsense only
+  ansible.builtin.copy:
+    dest: /etc/chrony/chrony.conf
+    mode: "0644"
+    content: |
+      # Managed by stage1-bootstrap. OPNsense serves time to the whole estate,
+      # so the host's clock stays off the internet pool and out of the NAT path.
+      {% for server in pve_ntp_servers %}
+      server {{ server }} iburst
+      {% endfor %}
+      driftfile /var/lib/chrony/chrony.drift
+      ntsdumpdir /var/lib/chrony
+      logdir /var/log/chrony
+      makestep 1 3
+      rtcsync
+      leapsectz right/UTC
+  notify: restart chrony
+
+- name: pve | chrony runs
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true

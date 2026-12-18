@@ -1,0 +1,39 @@
+---
+# Everything the host's network and firewall need, derived from network.yml.
+
+- name: network | the trunk to this host
+  ansible.builtin.set_fact:
+    pve_trunks: "{{ ports | selectattr('type', 'equalto', 'trunk') | list }}"
+
+- name: network | there is exactly one trunk in the estate, and it is this host's
+  ansible.builtin.assert:
+    that:
+      - pve_trunks | length == 1
+      - infra_hosts.pve.vlan == pve_trunks[0].pvid
+    fail_msg: >-
+      network.yml must have exactly one trunk port (§4.3), with the Proxmox
+      host's VLAN ({{ infra_hosts.pve.vlan }}) as its PVID. Found:
+      {{ pve_trunks | map(attribute='name') | join(', ') or 'none' }}.
+    quiet: true
+
+- name: network | derive the bridge and firewall model
+  ansible.builtin.set_fact:
+    pve_trunk: "{{ pve_trunks[0] }}"
+    pve_mgmt_vlan: "{{ vlans | selectattr('id', 'equalto', pve_trunks[0].pvid) | first }}"
+    pve_bridge_vids: "{{ pve_trunks[0].permit | reject('equalto', pve_trunks[0].pvid) | list }}"
+    # The trusted tiers (§4.5) that hold hosts, plus the VPN. Transit carries
+    # only the router, which has no business on the host's SSH.
+    pve_fw_trusted: >-
+      {{ vlans | selectattr('trusted') | rejectattr('name', 'equalto', 'transit')
+         | map(attribute='subnet') | list + [vpn.subnet] }}
+    # The switch's servers->mgmt exceptions that land on this host: the same
+    # list, opened on both devices so the two can never disagree.
+    pve_fw_policy_rules: >-
+      {%- set out = [] -%}
+      {%- for p in policy -%}
+      {%- for e in p.except | default([]) if e.host == 'pve' -%}
+      {%- set _ = out.append({'source': (vlans | selectattr('name', 'equalto', p.from) | first).subnet,
+                              'proto': e.proto, 'port': e.port, 'comment': e.comment | default('')}) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{- out -}}

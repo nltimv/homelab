@@ -1,0 +1,161 @@
+---
+# Change /etc/network/interfaces and the host firewall without being able to
+# lock yourself out for good:
+#
+#   1. render both files to a staging directory and diff them against the
+#      running ones; stop here unless they differ AND -e confirm=network
+#   2. snapshot the running files and ARM a transient systemd timer that
+#      restores them and reloads after pve_rollback_delay seconds
+#   3. put the new files in place, reload networking and the firewall
+#   4. PROVE: drop the SSH connection and log in again from scratch
+#   5. DISARM the timer, only if step 4 worked
+#
+# If step 4 fails, nothing disarms the timer, and the host goes back to the
+# previous files on its own — the stage 1 equivalent of the switch's
+# SAFETY-NET (stage 0).
+
+- name: network | staging directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ pve_rollback_dir }}/new"
+    - "{{ pve_rollback_dir }}/old"
+
+- name: network | render the wanted files
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ pve_rollback_dir }}/new/{{ item.name }}"
+    mode: "0644"
+  loop: "{{ pve_guarded_files }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  check_mode: false
+
+- name: network | diff them against what is running
+  ansible.builtin.command:
+    argv: [diff, -u, --label, "{{ item.dest }} (running)", --label, "{{ item.dest }} (wanted)",
+           "{{ item.dest }}", "{{ pve_rollback_dir }}/new/{{ item.name }}"]
+  loop: "{{ pve_guarded_files }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  register: pve_guarded_diff
+  changed_when: pve_guarded_diff.rc != 0
+  failed_when: pve_guarded_diff.rc > 1 and 'No such file' not in pve_guarded_diff.stderr
+  check_mode: false
+
+- name: network | what would change
+  ansible.builtin.debug:
+    msg: "{{ (item.stdout or ('(' ~ item.item.dest ~ ' does not exist yet)')).splitlines() }}"
+  loop: "{{ pve_guarded_diff.results }}"
+  loop_control:
+    label: "{{ item.item.dest }}"
+  when: item.rc != 0
+
+- name: network | which files change
+  ansible.builtin.set_fact:
+    pve_guarded_changed: "{{ pve_guarded_diff.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+
+- name: network | report drift (verify.yml)
+  ansible.builtin.fail:
+    msg: >-
+      {{ pve_guarded_changed | map(attribute='dest') | join(' and ') }} differ from
+      network.yml (diff above). Run host.yml with -e confirm=network, or fold
+      an intentional change into the repo.
+  when: pve_guarded_changed | length > 0 and pve_guarded_report_only | default(false)
+
+- name: network | apply
+  when: pve_guarded_changed | length > 0 and not ansible_check_mode and not (pve_guarded_report_only | default(false))
+  block:
+    - name: network | changing the host's network needs an explicit confirmation
+      ansible.builtin.assert:
+        that: "'network' in (confirm | default('')).split(',')"
+        fail_msg: >-
+          The diff above would change {{ pve_guarded_changed | map(attribute='dest') | join(' and ') }}
+          on the host this playbook reaches over SSH. Re-run with
+          -e confirm=network to apply it under a {{ pve_rollback_delay }}s
+          rollback. Have the iDRAC console at hand.
+        quiet: true
+
+    - name: network | snapshot the running files
+      ansible.builtin.shell: |
+        set -e
+        rm -f {{ pve_rollback_dir }}/old/*
+        {% for f in pve_guarded_files %}
+        if [ -e {{ f.dest }} ]; then cp {{ f.dest }} {{ pve_rollback_dir }}/old/{{ f.name }}; fi
+        {% endfor %}
+      changed_when: true
+
+    - name: network | the rollback script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/stage1-rollback
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Armed by stage1-bootstrap before a network or firewall change and
+          # disarmed only once Ansible logged in again afterwards. If you are
+          # reading this because it ran: the change locked Ansible out, and the
+          # previous files are back.
+          {% for f in pve_guarded_files %}
+          if [ -e {{ pve_rollback_dir }}/old/{{ f.name }} ]; then
+              cp {{ pve_rollback_dir }}/old/{{ f.name }} {{ f.dest }}
+          else
+              rm -f {{ f.dest }}
+          fi
+          {% endfor %}
+          ifreload -a
+          pve-firewall restart
+          logger -t stage1-rollback "restored the previous network and firewall configuration"
+
+    - name: network | clear a stale rollback timer
+      ansible.builtin.shell: |
+        systemctl stop stage1-rollback.timer stage1-rollback.service 2>/dev/null
+        systemctl reset-failed stage1-rollback.timer stage1-rollback.service 2>/dev/null
+        true
+      changed_when: false
+
+    - name: network | ARM the rollback ({{ pve_rollback_delay }}s)
+      ansible.builtin.command:
+        argv: [systemd-run, --unit=stage1-rollback, "--on-active={{ pve_rollback_delay }}",
+               --description=stage1-bootstrap network rollback, /usr/local/sbin/stage1-rollback]
+      changed_when: true
+
+    - name: network | the firewall directory exists
+      ansible.builtin.command: mkdir -p /etc/pve/firewall
+      changed_when: false
+
+    - name: network | put the new files in place
+      ansible.builtin.command:
+        argv: [cp, "{{ pve_rollback_dir }}/new/{{ item.name }}", "{{ item.dest }}"]
+      loop: "{{ pve_guarded_changed }}"
+      loop_control:
+        label: "{{ item.dest }}"
+      changed_when: true
+
+    - name: network | reload networking
+      ansible.builtin.command: ifreload -a
+      when: pve_guarded_changed | selectattr('name', 'equalto', 'interfaces') | list | length > 0
+      changed_when: true
+      # The connection may hang across the reload; the next steps decide.
+      async: 60
+      poll: 5
+      ignore_errors: true
+
+    - name: network | reload the firewall
+      ansible.builtin.shell: pve-firewall compile > /dev/null && pve-firewall restart
+      when: pve_guarded_changed | selectattr('name', 'equalto', 'cluster.fw') | list | length > 0
+      changed_when: true
+      ignore_errors: true
+
+    - name: network | PROVE - drop the connection
+      ansible.builtin.meta: reset_connection
+
+    - name: network | PROVE - log in again from scratch
+      ansible.builtin.wait_for_connection:
+        timeout: 60
+        sleep: 3
+
+    - name: network | DISARM the rollback
+      ansible.builtin.command: systemctl stop stage1-rollback.timer
+      changed_when: true

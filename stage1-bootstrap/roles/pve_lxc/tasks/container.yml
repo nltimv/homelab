@@ -1,0 +1,149 @@
+---
+- name: "lxc | {{ lxc.key }}: work out its settings"
+  ansible.builtin.set_fact:
+    lxc_vmid: "{{ lxc.value.vmid | string }}"
+    lxc_vlan: "{{ vlans | selectattr('id', 'equalto', infra_hosts[lxc.key].vlan) | first }}"
+    # nesting=1 lets systemd in the container set up its own namespaces.
+    # mount=nfsd;rpc_pipefs is Proxmox's own way to let a (privileged)
+    # container mount what the kernel NFS server needs: it adds exactly those
+    # mounts to the AppArmor profile Proxmox generates.
+    lxc_features: "nesting=1{{ ',mount=nfsd;rpc_pipefs' if lxc.value.nfsd | default(false) else '' }}"
+
+- name: "lxc | {{ lxc.key }}: its NIC"
+  ansible.builtin.set_fact:
+    # Untagged when the container lives in the trunk's PVID (the bridge carries
+    # it untagged); tagged otherwise. Proxmox's own firewall stays off: the
+    # switch enforces east-west policy (§4.5).
+    lxc_net0: >-
+      name=eth0,bridge=vmbr0,firewall=0,ip={{ infra_hosts[lxc.key].ip }}/{{ lxc_vlan.subnet | prefixlen }},gw={{ lxc_vlan.svi
+      }}{{ '' if lxc_vlan.id == lxc_untagged_vlan | int else ',tag=' ~ lxc_vlan.id }}
+
+- name: "lxc | {{ lxc.key }}: does it exist"
+  ansible.builtin.command:
+    argv: [pct, config, "{{ lxc_vmid }}"]
+  register: lxc_config
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "lxc | {{ lxc.key }}: it is ours, if it exists"
+  ansible.builtin.assert:
+    that: >-
+      lxc_config.rc != 0 or lxc_config.stdout is search('(?m)^hostname: ' ~ lxc.key ~ '$')
+    fail_msg: >-
+      VMID {{ lxc_vmid }} exists but is not {{ lxc.key }}. Pick another vmid in
+      group_vars/all/lxcs.yml rather than overwrite a guest.
+    quiet: true
+
+- name: "lxc | {{ lxc.key }}: create"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['pct', 'create', lxc_vmid, stage1_lxc_template_storage ~ ':vztmpl/' ~ lxc_template,
+          '--hostname', lxc.key,
+          '--description', lxc.value.description ~ ' - managed by stage1-bootstrap',
+          '--cores', lxc.value.cores | string,
+          '--memory', lxc.value.memory | string,
+          '--swap', '0',
+          '--rootfs', stage1_lxc_storage ~ ':' ~ lxc.value.disk,
+          '--net0', lxc_net0,
+          '--nameserver', stage1_lxc_nameserver,
+          '--searchdomain', stage1_lxc_searchdomain,
+          '--unprivileged', '1' if lxc.value.unprivileged else '0',
+          '--features', lxc_features,
+          '--onboot', '1',
+          '--timezone', 'host',
+          '--ssh-public-keys', pve_lxc_key_file] }}
+  when: lxc_config.rc != 0
+  register: lxc_created
+  changed_when: true
+
+- name: "lxc | {{ lxc.key }}: size and boot settings"
+  ansible.builtin.command:
+    argv: [pct, set, "{{ lxc_vmid }}", --cores, "{{ lxc.value.cores }}", --memory, "{{ lxc.value.memory }}", --onboot, "1"]
+  when: >-
+    lxc_config.rc == 0 and not (
+      lxc_config.stdout is search('(?m)^cores: ' ~ lxc.value.cores ~ '$') and
+      lxc_config.stdout is search('(?m)^memory: ' ~ lxc.value.memory ~ '$') and
+      lxc_config.stdout is search('(?m)^onboot: 1$'))
+  changed_when: true
+
+# Re-setting net0 would give the container a new MAC address, so an address
+# or VLAN that no longer matches network.yml is reported, not rewritten.
+- name: "lxc | {{ lxc.key }}: its address and VLAN still match network.yml"
+  ansible.builtin.assert:
+    that:
+      - >-
+        lxc_config.stdout is search('(?m)^net0: .*\\bip=' ~ (infra_hosts[lxc.key].ip | regex_escape) ~ '/')
+      - >-
+        (lxc_config.stdout is search('(?m)^net0: .*\\btag=' ~ lxc_vlan.id ~ '\\b'))
+        == (lxc_vlan.id != lxc_untagged_vlan | int)
+    fail_msg: >-
+      {{ lxc.key }}'s net0 no longer matches network.yml (want: {{ lxc_net0 }}).
+      Change it in the Proxmox UI, keeping its MAC address.
+    quiet: true
+  when: lxc_config.rc == 0
+
+- name: "lxc | {{ lxc.key }}: bind mounts"
+  ansible.builtin.command:
+    argv: [pct, set, "{{ lxc_vmid }}", "--mp{{ idx }}", "{{ item.host }},mp={{ item.path }}"]
+  loop: "{{ lxc.value.mounts | default([]) }}"
+  loop_control:
+    index_var: idx
+    label: "{{ item.host }} -> {{ item.path }}"
+  when: >-
+    lxc_config.stdout | default('') is not search('(?m)^mp' ~ idx ~ ': ' ~ (item.host | regex_escape) ~ ',mp=' ~ (item.path | regex_escape))
+  register: lxc_mounts
+  changed_when: true
+
+# Earlier versions pinned a custom AppArmor profile; it replaced the one
+# Proxmox generates and broke systemd inside. The features above do the job.
+- name: "lxc | {{ lxc.key }}: no custom AppArmor profile"
+  ansible.builtin.lineinfile:
+    path: /etc/pve/lxc/{{ lxc_vmid }}.conf
+    regexp: '^lxc\.apparmor\.profile:'
+    state: absent
+    unsafe_writes: true
+  register: lxc_apparmor
+
+- name: "lxc | {{ lxc.key }}: features"
+  ansible.builtin.command:
+    argv: [pct, set, "{{ lxc_vmid }}", --features, "{{ lxc_features }}"]
+  when: >-
+    lxc_config.rc == 0 and not (
+      lxc_config.stdout is search('(?m)^features: .*nesting=1') and
+      ((not (lxc.value.nfsd | default(false))) or lxc_config.stdout is search('(?m)^features: .*mount=nfsd;rpc_pipefs')))
+  register: lxc_features_set
+  changed_when: true
+
+- name: "lxc | {{ lxc.key }}: is it running"
+  ansible.builtin.command:
+    argv: [pct, status, "{{ lxc_vmid }}"]
+  register: lxc_status
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: "lxc | {{ lxc.key }}: restart to pick up a new mount or profile"
+  ansible.builtin.command:
+    argv: [pct, reboot, "{{ lxc_vmid }}"]
+  when:
+    - lxc_status.stdout is search('running')
+    - lxc_mounts is changed or lxc_apparmor is changed or lxc_features_set is changed
+  changed_when: true
+
+- name: "lxc | {{ lxc.key }}: start"
+  ansible.builtin.command:
+    argv: [pct, start, "{{ lxc_vmid }}"]
+  when: lxc_status.stdout is not search('running')
+  changed_when: true
+
+- name: "lxc | {{ lxc.key }}: wait for its SSH host key"
+  ansible.builtin.command:
+    argv: [pct, exec, "{{ lxc_vmid }}", --, cat, /etc/ssh/ssh_host_ed25519_key.pub]
+  register: lxc_hostkey
+  until: lxc_hostkey.rc == 0
+  retries: 30
+  delay: 2
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode

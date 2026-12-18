@@ -1,0 +1,51 @@
+---
+# The three stage 1 containers (§5.2-5.4). Their addresses and VLANs are NOT
+# here: they come from `infra_hosts` in network.yml, under the same name, so
+# an address is written exactly once for the whole estate.
+#
+#   vmid           Proxmox ID; also how the host finds the container
+#   disk           GiB on stage1_lxc_storage (the ssdpool storage)
+#   unprivileged   false only where the kernel demands it (nas: nfsd)
+#   nfsd           allow the kernel NFS server (features: mount=nfsd;rpc_pipefs)
+#   mounts         host paths bind-mounted into the container
+
+stage1_lxcs:
+  netcore:
+    vmid: 110
+    cores: 1
+    memory: 512
+    disk: 10
+    unprivileged: true
+    description: "Authoritative DNS for the internal zone (PowerDNS)"
+  runner:
+    vmid: 111
+    cores: 4
+    memory: 4096
+    disk: 10
+    unprivileged: true
+    description: "Semaphore UI and the pinned stage 2 toolchain"
+  nas:
+    vmid: 130
+    cores: 2
+    memory: 1024
+    disk: 10
+    # The kernel NFS server cannot run in an unprivileged container: nfsd
+    # lives in the host kernel and needs real root. AppArmor still confines
+    # it to the default mounts plus nfsd and rpc_pipefs. Samba alone would not need it.
+    unprivileged: false
+    nfsd: true
+    mounts:
+      - { host: /hddpool/nas, path: /srv/nas }
+    description: "SMB + NFS on hddpool/nas"
+
+# The Proxmox storage holding container root disks: the SSD tier (§2.3).
+stage1_lxc_storage: "{{ pve_ssd_storage }}"
+
+# Debian 13 standard template for amd64 (pveam also lists arm64 builds); the
+# newest one matching this is used when a container is first created.
+stage1_lxc_template_regex: '^debian-13-standard_.*_amd64\.tar\.(zst|xz|gz)$'
+stage1_lxc_template_storage: local
+
+# Containers resolve through OPNsense, like every other host (§4.6).
+stage1_lxc_nameserver: "{{ infra_hosts.opnsense.ip }}"
+stage1_lxc_searchdomain: "{{ site.domain }}"

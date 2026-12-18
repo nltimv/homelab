@@ -1,0 +1,3 @@
+---
+# Where the service account's public key is staged for `pct create`.
+pve_lxc_key_file: /root/.stage1-lxc-authorized-key.pub

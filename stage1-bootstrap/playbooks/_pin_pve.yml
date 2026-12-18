@@ -1,0 +1,33 @@
+---
+# Start this run's known_hosts with the Proxmox host's pinned key
+# (pve_ssh_host_key in inventory.yml). Part of _known_hosts.yml; imported on
+# its own by bootstrap.yml, which runs before the service account exists.
+
+- name: Pin the Proxmox host key
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: the Proxmox host key must be pinned in inventory.yml
+      ansible.builtin.assert:
+        that:
+          - hostvars['pve'].pve_ssh_host_key is match('^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/=]+$')
+        fail_msg: >-
+          Set pve_ssh_host_key for pve in inventory.yml to the first two fields
+          of /etc/ssh/ssh_host_ed25519_key.pub, read at the Proxmox console.
+        quiet: true
+
+    - name: a run directory for this checkout
+      ansible.builtin.file:
+        path: "{{ stage1_run_dir }}"
+        state: directory
+        mode: "0700"
+      check_mode: false
+
+    - name: start known_hosts with the Proxmox host
+      ansible.builtin.copy:
+        content: "{{ hostvars['pve'].ansible_host }} {{ hostvars['pve'].pve_ssh_host_key }}\n"
+        dest: "{{ stage1_known_hosts }}"
+        mode: "0600"
+      check_mode: false
+      changed_when: false

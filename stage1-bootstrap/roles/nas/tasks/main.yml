@@ -1,0 +1,79 @@
+---
+- name: nas | the dataset is mounted
+  ansible.builtin.command:
+    argv: [mountpoint, -q, "{{ nas_root }}"]
+  changed_when: false
+  check_mode: false
+
+- name: nas | packages
+  ansible.builtin.apt:
+    name: [samba, smbclient, nfs-kernel-server]
+    state: present
+
+- name: nas | group nas
+  ansible.builtin.group:
+    name: nas
+    gid: "{{ nas_gid }}"
+
+# The container is privileged (nfsd), so these UIDs are the same on the
+# host: files on hddpool/nas carry them there too.
+- name: nas | household accounts (no shell, no password login)
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    group: nas
+    shell: /usr/sbin/nologin
+    create_home: false
+    password: "!"
+  loop: "{{ nas_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: nas | share directories
+  ansible.builtin.file:
+    path: "{{ nas_root }}/{{ item.name }}"
+    state: directory
+    owner: root
+    group: nas
+    mode: "2775"
+  loop: "{{ nas_shares }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: nas | Samba configuration
+  ansible.builtin.template:
+    src: smb.conf.j2
+    dest: /etc/samba/smb.conf
+    mode: "0644"
+    validate: testparm -s %s
+  notify: reload samba
+
+- name: nas | Samba runs
+  ansible.builtin.service:
+    name: smbd
+    state: started
+    enabled: true
+
+- name: nas | Samba passwords
+  ansible.builtin.include_tasks: smbpasswd.yml
+  loop: "{{ nas_users }}"
+  loop_control:
+    loop_var: nas_user
+    label: "{{ nas_user.name }}"
+
+- name: nas | NFS exports
+  ansible.builtin.copy:
+    dest: /etc/exports
+    mode: "0644"
+    content: |
+      # Managed by stage1-bootstrap.
+      {% for e in nas_nfs_exports %}
+      {{ e.path }} {{ e.clients }}({{ e.options }})
+      {% endfor %}
+  notify: reexport nfs
+
+- name: nas | NFS server runs
+  ansible.builtin.service:
+    name: nfs-server
+    state: started
+    enabled: true

@@ -1,0 +1,79 @@
+---
+- name: lxc | templates already downloaded
+  ansible.builtin.command:
+    argv: [pveam, list, "{{ stage1_lxc_template_storage }}"]
+  register: lxc_local_templates
+  changed_when: false
+  check_mode: false
+
+- name: lxc | pick a local template
+  ansible.builtin.set_fact:
+    lxc_template: >-
+      {{ lxc_local_templates.stdout_lines | map('split') | map('first') | map('basename')
+         | select('match', stage1_lxc_template_regex) | community.general.version_sort | last | default('') }}
+
+# A block's `when` is re-evaluated for every task in it, so it must not test
+# lxc_template, which the block itself sets: the download would be skipped.
+- name: lxc | is a download needed
+  ansible.builtin.set_fact:
+    lxc_template_missing: "{{ lxc_template | length == 0 }}"
+
+- name: lxc | fetch the newest template when none is local
+  when: lxc_template_missing
+  block:
+    - name: lxc | refresh the template index
+      ansible.builtin.command: pveam update
+      changed_when: false
+
+    - name: lxc | list available templates
+      ansible.builtin.command:
+        argv: [pveam, available, --section, system]
+      register: lxc_available
+      changed_when: false
+
+    - name: lxc | matching templates
+      ansible.builtin.set_fact:
+        # Columns are section, name and (since PVE 9) architecture: match the
+        # name wherever it sits on the line.
+        lxc_candidates: >-
+          {{ lxc_available.stdout_lines | map('split') | flatten
+             | select('match', stage1_lxc_template_regex) | community.general.version_sort | list }}
+
+    - name: lxc | there is one to download
+      ansible.builtin.assert:
+        that: lxc_candidates | length > 0
+        fail_msg: |
+          No template in `pveam available --section system` matches
+          stage1_lxc_template_regex ({{ stage1_lxc_template_regex }}). Set it in
+          group_vars/all/lxcs.yml to match one of:
+          {{ lxc_available.stdout_lines | map('split') | flatten | select('search', 'standard_') | join(', ') }}
+        quiet: true
+
+    - name: lxc | newest matching template
+      ansible.builtin.set_fact:
+        lxc_template: "{{ lxc_candidates | last }}"
+
+    - name: lxc | download it
+      ansible.builtin.command:
+        argv: [pveam, download, "{{ stage1_lxc_template_storage }}", "{{ lxc_template }}"]
+      register: lxc_download
+      changed_when: true
+
+    - name: lxc | read the local templates again
+      ansible.builtin.command:
+        argv: [pveam, list, "{{ stage1_lxc_template_storage }}"]
+      register: lxc_local_after
+      changed_when: false
+
+    - name: lxc | the download landed where pct create will look
+      ansible.builtin.assert:
+        that: >-
+          (stage1_lxc_template_storage ~ ':vztmpl/' ~ lxc_template)
+          in (lxc_local_after.stdout_lines | map('split') | map('first') | list)
+        fail_msg: |
+          pveam download exited {{ lxc_download.rc }} but
+          {{ stage1_lxc_template_storage }}:vztmpl/{{ lxc_template }} is not in
+          `pveam list {{ stage1_lxc_template_storage }}`. pveam said:
+          {{ lxc_download.stdout }}
+          {{ lxc_download.stderr }}
+        quiet: true

@@ -1,0 +1,90 @@
+---
+# Create, by name and only if missing, a project with one job in it. Things
+# changed later in the UI are left alone.
+
+- name: semaphore | projects
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/projects"
+    headers: { Cookie: "{{ semaphore_cookie }}" }
+  register: semaphore_projects
+
+- name: semaphore | create project {{ semaphore_seed_project }}
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/projects"
+    method: POST
+    headers: { Cookie: "{{ semaphore_cookie }}" }
+    body_format: json
+    body: { name: "{{ semaphore_seed_project }}", alert: false }
+    status_code: 201
+  register: semaphore_new_project
+  when: semaphore_projects.json | selectattr('name', 'equalto', semaphore_seed_project) | list | length == 0
+  changed_when: true
+
+- name: semaphore | project id
+  ansible.builtin.set_fact:
+    semaphore_pid: >-
+      {{ semaphore_new_project.json.id if semaphore_new_project is changed
+         else (semaphore_projects.json | selectattr('name', 'equalto', semaphore_seed_project) | first).id }}
+
+- name: semaphore | what the project already has
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/project/{{ semaphore_pid }}/{{ item }}"
+    headers: { Cookie: "{{ semaphore_cookie }}" }
+  loop: [keys, repositories, inventory, environment, templates]
+  register: semaphore_have
+
+- name: semaphore | index it
+  ansible.builtin.set_fact:
+    semaphore_have_by_kind: "{{ dict(['keys', 'repositories', 'inventory', 'environment', 'templates'] | zip(semaphore_have.results | map(attribute='json'))) }}"
+
+# A new project comes with a key named None of type none: public repo, local
+# inventory, nothing to authenticate.
+- name: semaphore | the none key
+  ansible.builtin.set_fact:
+    semaphore_key_id: "{{ (semaphore_have_by_kind['keys'] | selectattr('type', 'equalto', 'none') | first).id }}"
+
+- name: semaphore | repository, inventory and environment
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/project/{{ semaphore_pid }}/{{ item.kind }}"
+    method: POST
+    headers: { Cookie: "{{ semaphore_cookie }}" }
+    body_format: json
+    body: "{{ item.body | combine({'project_id': semaphore_pid | int}) }}"
+    status_code: 201
+  loop:
+    - kind: repositories
+      body: { name: homelab, git_url: "{{ semaphore_seed_repo_url }}", git_branch: "{{ semaphore_seed_repo_branch }}", ssh_key_id: "{{ semaphore_key_id | int }}" }
+    - kind: inventory
+      body: { name: runner, type: static, inventory: "localhost ansible_connection=local ansible_python_interpreter=/opt/ansible/bin/python", ssh_key_id: "{{ semaphore_key_id | int }}" }
+    - kind: environment
+      body: { name: empty, json: "{}", env: "{}" }
+  loop_control:
+    label: "{{ item.kind }}/{{ item.body.name }}"
+  when: semaphore_have_by_kind[item.kind] | selectattr('name', 'equalto', item.body.name) | list | length == 0
+  changed_when: true
+
+- name: semaphore | read their ids back
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/project/{{ semaphore_pid }}/{{ item }}"
+    headers: { Cookie: "{{ semaphore_cookie }}" }
+  loop: [repositories, inventory, environment]
+  register: semaphore_ids
+
+- name: semaphore | the smoke template
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/project/{{ semaphore_pid }}/templates"
+    method: POST
+    headers: { Cookie: "{{ semaphore_cookie }}" }
+    body_format: json
+    body:
+      project_id: "{{ semaphore_pid | int }}"
+      name: smoke
+      description: "Prints every pinned tool's version. Proves the runner can run a job."
+      app: ansible
+      playbook: stage1-bootstrap/playbooks/smoke.yml
+      repository_id: "{{ (semaphore_ids.results[0].json | selectattr('name', 'equalto', 'homelab') | first).id }}"
+      inventory_id: "{{ (semaphore_ids.results[1].json | selectattr('name', 'equalto', 'runner') | first).id }}"
+      environment_id: "{{ (semaphore_ids.results[2].json | selectattr('name', 'equalto', 'empty') | first).id }}"
+    status_code: 201
+  when: semaphore_have_by_kind['templates'] | selectattr('name', 'equalto', 'smoke') | list | length == 0
+  changed_when: true
