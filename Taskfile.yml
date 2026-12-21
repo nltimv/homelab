@@ -1,0 +1,36 @@
+# Task runner for the recurring commands of every stage (https://taskfile.dev).
+#
+#   task                  list everything
+#   task check            what CI runs, for every stage, offline
+#   task stage0:verify    a stage's own task, run in that stage's directory
+#
+# Anything after `--` is passed on to ansible-playbook, e.g.
+#   task stage1:host -- --tags api --check --diff
+version: "3"
+
+includes:
+  stage0:
+    taskfile: ./stage0-network
+    dir: ./stage0-network
+  stage1:
+    taskfile: ./stage1-bootstrap
+    dir: ./stage1-bootstrap
+
+tasks:
+  default:
+    desc: List the available tasks
+    silent: true
+    cmds:
+      - task --list
+
+  setup:
+    desc: Install the Ansible collections of every stage
+    cmds:
+      - task: stage0:setup
+      - task: stage1:setup
+
+  check:
+    desc: Every offline check CI runs, for every stage (no device contact)
+    cmds:
+      - task: stage0:test
+      - task: stage1:test
