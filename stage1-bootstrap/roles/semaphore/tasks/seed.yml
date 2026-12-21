@@ -88,3 +88,60 @@
     status_code: 201
   when: semaphore_have_by_kind['templates'] | selectattr('name', 'equalto', 'smoke') | list | length == 0
   changed_when: true
+
+# The iDRAC certificate job, daily. Like the rest of the seed: created by
+# name if missing, then left to the UI.
+- name: semaphore | the idrac-cert template and its schedule
+  when: semaphore_seed_idrac_cert | bool
+  block:
+    - name: semaphore | the idrac-cert template
+      ansible.builtin.uri:
+        url: "{{ semaphore_url }}/api/project/{{ semaphore_pid }}/templates"
+        method: POST
+        headers: { Cookie: "{{ semaphore_cookie }}" }
+        body_format: json
+        body:
+          project_id: "{{ semaphore_pid | int }}"
+          name: idrac-cert
+          description: >-
+            Installs the iDRAC certificate OPNsense dropped on this runner, when
+            the iDRAC serves a different one. Runs daily; safe to run any time.
+          app: ansible
+          playbook: stage1-bootstrap/playbooks/idrac_cert.yml
+          repository_id: "{{ (semaphore_ids.results[0].json | selectattr('name', 'equalto', 'homelab') | first).id }}"
+          inventory_id: "{{ (semaphore_ids.results[1].json | selectattr('name', 'equalto', 'runner') | first).id }}"
+          environment_id: "{{ (semaphore_ids.results[2].json | selectattr('name', 'equalto', 'empty') | first).id }}"
+        status_code: 201
+      register: semaphore_new_idrac_template
+      when: semaphore_have_by_kind['templates'] | selectattr('name', 'equalto', 'idrac-cert') | list | length == 0
+      changed_when: true
+
+    - name: semaphore | its id
+      ansible.builtin.set_fact:
+        semaphore_idrac_template_id: >-
+          {{ semaphore_new_idrac_template.json.id if semaphore_new_idrac_template is changed
+             else (semaphore_have_by_kind['templates'] | selectattr('name', 'equalto', 'idrac-cert') | first).id }}
+
+    - name: semaphore | schedules
+      ansible.builtin.uri:
+        url: "{{ semaphore_url }}/api/project/{{ semaphore_pid }}/schedules"
+        headers: { Cookie: "{{ semaphore_cookie }}" }
+      register: semaphore_schedules
+
+    - name: semaphore | run it daily
+      ansible.builtin.uri:
+        url: "{{ semaphore_url }}/api/project/{{ semaphore_pid }}/schedules"
+        method: POST
+        headers: { Cookie: "{{ semaphore_cookie }}" }
+        body_format: json
+        body:
+          project_id: "{{ semaphore_pid | int }}"
+          template_id: "{{ semaphore_idrac_template_id | int }}"
+          name: idrac-cert daily
+          cron_format: "{{ semaphore_idrac_cert_schedule }}"
+          active: true
+        status_code: [200, 201]
+      when: >-
+        (semaphore_schedules.json | default([]) or [])
+        | selectattr('template_id', 'equalto', semaphore_idrac_template_id | int) | list | length == 0
+      changed_when: true

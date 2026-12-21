@@ -1,0 +1,189 @@
+---
+# Installs the iDRAC's certificate (network.yml `https`, deploy: idrac).
+#
+# OPNsense issues it and, after every renewal, uploads it over SFTP to this
+# runner (roles/certdrop). This playbook, run daily by Semaphore's seeded
+# idrac-cert template, compares it with what the iDRAC serves and, if they
+# differ, imports it through Redfish as a custom certificate. Safe to run any
+# time: when the iDRAC already serves the dropped certificate it changes
+# nothing.
+#
+#   Semaphore: homelab > idrac-cert > Run
+#   By hand, on the runner: ansible-playbook stage1-bootstrap/playbooks/idrac_cert.yml
+#
+# Runs from a clone of the public repo with no vault: the iDRAC login is the
+# file roles/semaphore keeps on the runner.
+
+- name: iDRAC certificate
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../group_vars/all/network.yml
+  vars:
+    idrac_cert_dir: /srv/certdrop/idrac
+    idrac_credentials_file: /etc/homelab/idrac-cert.json
+    idrac_address: "{{ infra_hosts.idrac.ip }}"
+    idrac_port: 443
+    idrac_name: >-
+      {{ https.services | selectattr('deploy', 'defined') | selectattr('deploy', 'equalto', 'idrac')
+         | map(attribute='name') | first }}.{{ site.domain }}
+    idrac_redfish: "https://{{ idrac_address }}:{{ idrac_port }}/redfish/v1"
+    idrac_import_uri: "{{ idrac_redfish }}/Dell/Managers/iDRAC.Embedded.1/DelliDRACCardService/Actions/DelliDRACCardService.ImportSSLCertificate"
+    idrac_reset_uri: "{{ idrac_redfish }}/Managers/iDRAC.Embedded.1/Actions/Manager.Reset"
+    # iDRAC9 6.00 and newer apply an imported certificate without a restart;
+    # older firmware needs one. If the old certificate is still served this
+    # long after the import, the iDRAC is restarted (the server is not).
+    idrac_apply_wait: 120
+  tasks:
+    - name: what OPNsense dropped here
+      ansible.builtin.stat:
+        path: "{{ idrac_cert_dir }}/{{ item }}"
+      loop: [cert.pem, key.pem, ca.pem]
+      register: idrac_dropped
+
+    - name: nothing to install yet
+      ansible.builtin.meta: end_play
+      when: idrac_dropped.results | rejectattr('stat.exists') | list | length > 0
+
+    - name: its fingerprint, and the one the iDRAC serves
+      ansible.builtin.shell: |
+        set -o pipefail
+        openssl x509 -in {{ (idrac_cert_dir ~ '/cert.pem') | quote }} -noout -fingerprint -sha256
+        openssl s_client -connect {{ idrac_address }}:{{ idrac_port }} -servername {{ idrac_name | trim }} </dev/null 2>/dev/null \
+          | openssl x509 -noout -fingerprint -sha256 || echo none
+      args:
+        executable: /bin/bash
+      register: idrac_fingerprints
+      changed_when: false
+
+    - name: the iDRAC already serves it
+      ansible.builtin.meta: end_play
+      when: idrac_fingerprints.stdout_lines[0] == idrac_fingerprints.stdout_lines[1]
+
+    - name: the dropped key belongs to the dropped certificate, which is for {{ idrac_name | trim }}
+      ansible.builtin.shell: |
+        set -o pipefail
+        cd {{ idrac_cert_dir | quote }}
+        [ "$(openssl x509 -in cert.pem -noout -pubkey)" = "$(openssl pkey -in key.pem -pubout)" ]
+        openssl x509 -in cert.pem -noout -checkend 0
+        openssl x509 -in cert.pem -noout -ext subjectAltName | grep -Fq "DNS:{{ idrac_name | trim }}"
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: the iDRAC login
+      ansible.builtin.set_fact:
+        idrac_login: "{{ lookup('ansible.builtin.file', idrac_credentials_file) | from_json }}"
+      no_log: true
+
+    # Generated once, here: a lookup in vars would be evaluated afresh, with
+    # a new value, in every task that uses it.
+    - name: a passphrase for the bundle
+      ansible.builtin.set_fact:
+        idrac_p12_pass: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+      no_log: true
+
+    - name: install it
+      block:
+        - name: a scratch directory
+          ansible.builtin.tempfile:
+            state: directory
+          register: idrac_tmp
+
+        # iDRAC imports a key with its certificate only as PKCS#12. OpenSSL 3's
+        # default (AES-256, SHA-256 MAC) is refused by iDRAC firmware, so the
+        # bundle uses the older algorithms it accepts. The passphrase only
+        # protects the bundle on its way to the iDRAC.
+        - name: bundle key, certificate and chain
+          ansible.builtin.shell: |
+            set -o pipefail
+            cd {{ idrac_cert_dir | quote }}
+            openssl pkcs12 -export -inkey key.pem -in cert.pem -certfile ca.pem \
+              -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1 \
+              -passout env:P12_PASS -out {{ (idrac_tmp.path ~ '/idrac.p12') | quote }}
+            openssl base64 -in {{ (idrac_tmp.path ~ '/idrac.p12') | quote }}
+          args:
+            executable: /bin/bash
+          environment:
+            P12_PASS: "{{ idrac_p12_pass }}"
+          register: idrac_p12
+          changed_when: false
+          no_log: true
+
+        # The current certificate may be the iDRAC's self-signed one or an
+        # expired one: this is the call that fixes that, so it cannot insist
+        # on a valid one. It goes to the iDRAC's address on VLAN 10 only.
+        - name: import it as the iDRAC's custom certificate
+          ansible.builtin.uri:
+            url: "{{ idrac_import_uri }}"
+            method: POST
+            url_username: "{{ idrac_login.user }}"
+            url_password: "{{ idrac_login.password }}"
+            force_basic_auth: true
+            validate_certs: false
+            body_format: json
+            body:
+              CertificateType: CustomCertificate
+              SSLCertificateFile: "{{ idrac_p12.stdout }}"
+              Passphrase: "{{ idrac_p12_pass }}"
+            status_code: [200, 202, 204]
+          register: idrac_import
+          changed_when: true
+          no_log: true
+      rescue:
+        - name: the import failed
+          ansible.builtin.fail:
+            msg: >-
+              The iDRAC refused the certificate: HTTP {{ idrac_import.status | default('?') }}
+              {{ (idrac_import.json | default({})).error | default({}) | to_json }}
+      always:
+        - name: remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ idrac_tmp.path }}"
+            state: absent
+          when: idrac_tmp.path is defined
+
+    - name: wait for the iDRAC to serve it
+      ansible.builtin.shell: |
+        set -o pipefail
+        openssl s_client -connect {{ idrac_address }}:{{ idrac_port }} -servername {{ idrac_name | trim }} </dev/null 2>/dev/null \
+          | openssl x509 -noout -fingerprint -sha256 || echo none
+      args:
+        executable: /bin/bash
+      register: idrac_served
+      until: idrac_served.stdout == idrac_fingerprints.stdout_lines[0]
+      retries: "{{ (idrac_apply_wait | int / 10) | int }}"
+      delay: 10
+      changed_when: false
+      failed_when: false
+
+    - name: older firmware applies it on a restart of the iDRAC (not the server)
+      when: idrac_served.stdout != idrac_fingerprints.stdout_lines[0]
+      block:
+        - name: restart the iDRAC
+          ansible.builtin.uri:
+            url: "{{ idrac_reset_uri }}"
+            method: POST
+            url_username: "{{ idrac_login.user }}"
+            url_password: "{{ idrac_login.password }}"
+            force_basic_auth: true
+            validate_certs: false
+            body_format: json
+            body: { ResetType: GracefulRestart }
+            status_code: [200, 202, 204]
+          no_log: true
+          changed_when: true
+
+        - name: wait for it to come back with the new certificate
+          ansible.builtin.shell: |
+            set -o pipefail
+            openssl s_client -connect {{ idrac_address }}:{{ idrac_port }} -servername {{ idrac_name | trim }} </dev/null 2>/dev/null \
+              | openssl x509 -noout -fingerprint -sha256 || echo none
+          args:
+            executable: /bin/bash
+          register: idrac_served_after_reset
+          until: idrac_served_after_reset.stdout == idrac_fingerprints.stdout_lines[0]
+          retries: 60
+          delay: 10
+          changed_when: false

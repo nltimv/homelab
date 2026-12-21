@@ -1,0 +1,18 @@
+---
+# Where OPNsense drops the certificates it cannot install itself (network.yml
+# `https`, deploy: idrac). Its ACME client uploads over SFTP to a chrooted,
+# SFTP-only account; a Semaphore job (playbooks/idrac_cert.yml) picks the
+# files up from there.
+#
+# OPNsense's half of the login: its ACME client's SFTP identity. Read it in
+# Services > ACME Client > Automations > homelab_deploy_idrac_vms1 > Show
+# identity, and paste the public key (type and key) here. Not secret.
+certdrop_authorized_key: ""
+
+certdrop_user: certdrop
+# The chroot must be root-owned all the way up; the drop directories inside it
+# belong to certdrop and are setgid semaphore, so every uploaded file is
+# readable by the job and by nothing else.
+certdrop_root: /srv/certdrop
+certdrop_group: semaphore
+certdrop_dirs: [idrac]

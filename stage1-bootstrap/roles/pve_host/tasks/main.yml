@@ -26,3 +26,6 @@
 
 - name: pve | single-node cluster
   ansible.builtin.import_tasks: cluster.yml
+
+- name: pve | certificate comes from OPNsense
+  ansible.builtin.import_tasks: acme.yml

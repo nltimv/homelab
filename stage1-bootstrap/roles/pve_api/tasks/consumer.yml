@@ -70,16 +70,17 @@
   changed_when: true
   no_log: true
 
-- name: "api | {{ consumer.name }}: grant {{ consumer.role }} on / to the user and the token"
+- name: "api | {{ consumer.name }}: grant {{ consumer.role }} on {{ consumer.acl_path | default('/') }} to the user and the token"
   ansible.builtin.command:
-    argv: [pveum, acl, modify, /, "--{{ item.type }}s", "{{ item.ugid }}", --roles, "{{ consumer.role }}"]
+    argv: [pveum, acl, modify, "{{ consumer.acl_path | default('/') }}", "--{{ item.type }}s", "{{ item.ugid }}",
+           --roles, "{{ consumer.role }}"]
   loop:
     - { type: user, ugid: "{{ consumer.user }}" }
     - { type: token, ugid: "{{ consumer.user }}!{{ consumer.token }}" }
   loop_control:
     label: "{{ item.ugid }}"
   when: >-
-    api_acls | selectattr('path', 'equalto', '/') | selectattr('type', 'equalto', item.type)
+    api_acls | selectattr('path', 'equalto', consumer.acl_path | default('/')) | selectattr('type', 'equalto', item.type)
     | selectattr('ugid', 'equalto', item.ugid) | selectattr('roleid', 'equalto', consumer.role)
     | list | length == 0
   changed_when: true
@@ -102,6 +103,8 @@
       token_id: "{{ (api_new_token.stdout | from_json)['full-tokenid'] }}"
       token_secret: "{{ (api_new_token.stdout | from_json)['value'] }}"
       cluster: "{{ pve_cluster_name | default('homelab') }}"
+      # The node a certificate upload goes to (stage 0's Proxmox automation).
+      node: "{{ ansible_facts.hostname }}"
     force: true
   when: api_new_token is changed and consumer.store == 'secrets_repo'
   delegate_to: localhost

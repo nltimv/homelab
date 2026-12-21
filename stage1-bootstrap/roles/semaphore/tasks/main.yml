@@ -73,6 +73,12 @@
       WantedBy=multi-user.target
   notify: restart semaphore
 
+- name: semaphore | reachable only through the proxy, when asked
+  ansible.builtin.import_tasks: guard.yml
+
+- name: semaphore | iDRAC login for the certificate job
+  ansible.builtin.import_tasks: idrac.yml
+
 - name: semaphore | runs
   ansible.builtin.systemd_service:
     name: semaphore

@@ -1,0 +1,60 @@
+---
+# semaphore_proxy_only: :3000 answers only HAProxy on OPNsense and the runner
+# itself, so https://semaphore.<domain> is the only way in. A table of its
+# own, loaded by a unit of its own: nothing else in the container's nftables
+# setup is touched, and stopping the unit removes the table.
+
+- name: semaphore | nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+  when: semaphore_proxy_only | bool
+
+- name: semaphore | the rule
+  ansible.builtin.copy:
+    dest: /etc/semaphore/proxy-only.nft
+    mode: "0644"
+    content: |
+      # Managed by stage1-bootstrap (roles/semaphore, semaphore_proxy_only).
+      table inet semaphore_proxy_only
+      delete table inet semaphore_proxy_only
+      table inet semaphore_proxy_only {
+        chain input {
+          type filter hook input priority 0; policy accept;
+          tcp dport {{ semaphore_port }} ip saddr != { {{ semaphore_proxy_only_allow | join(', ') }} } drop
+        }
+      }
+  when: semaphore_proxy_only | bool
+  notify: restart semaphore proxy-only
+
+- name: semaphore | the unit that loads it
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/semaphore-proxy-only.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Semaphore answers HAProxy and the runner only
+      Before=semaphore.service
+      After=network-pre.target
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/sbin/nft -f /etc/semaphore/proxy-only.nft
+      ExecStop=/usr/sbin/nft delete table inet semaphore_proxy_only
+
+      [Install]
+      WantedBy=multi-user.target
+  when: semaphore_proxy_only | bool
+  notify: restart semaphore proxy-only
+
+- name: semaphore | on, or off
+  ansible.builtin.systemd_service:
+    name: semaphore-proxy-only
+    state: "{{ 'started' if semaphore_proxy_only | bool else 'stopped' }}"
+    enabled: "{{ semaphore_proxy_only | bool }}"
+    daemon_reload: true
+  register: semaphore_guard_unit
+  failed_when: >-
+    semaphore_guard_unit is failed
+    and semaphore_proxy_only | bool

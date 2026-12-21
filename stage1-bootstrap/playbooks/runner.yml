@@ -1,6 +1,7 @@
 ---
-# runner: Semaphore, the pinned stage 2 toolchain, and the secrets root
-# (§5.3, §5.5). Stage 0 must never run from here (§4).
+# runner: Semaphore, the pinned stage 2 toolchain, the secrets root (§5.3,
+# §5.5), and the drop OPNsense uploads the iDRAC's certificate to. Stage 0
+# must never run from here (§4).
 
 - name: Known hosts
   ansible.builtin.import_playbook: _known_hosts.yml
@@ -11,4 +12,6 @@
   roles:
     - toolchain
     - semaphore
+    # After semaphore: the drop is readable by its group.
+    - certdrop
     - secrets_root

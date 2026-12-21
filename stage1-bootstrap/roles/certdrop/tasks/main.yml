@@ -1,0 +1,60 @@
+---
+- name: certdrop | the account OPNsense uploads as
+  ansible.builtin.user:
+    name: "{{ certdrop_user }}"
+    system: true
+    home: "{{ certdrop_root }}"
+    create_home: false
+    shell: /usr/sbin/nologin
+    password: "!"
+
+- name: certdrop | the chroot (root-owned, as sshd requires)
+  ansible.builtin.file:
+    path: "{{ certdrop_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: certdrop | the drop directories
+  ansible.builtin.file:
+    path: "{{ certdrop_root }}/{{ item }}"
+    state: directory
+    owner: "{{ certdrop_user }}"
+    group: "{{ certdrop_group }}"
+    mode: "2750"
+  loop: "{{ certdrop_dirs }}"
+
+- name: certdrop | OPNsense's key, and only that
+  ansible.posix.authorized_key:
+    user: "{{ certdrop_user }}"
+    key: "{{ certdrop_authorized_key }}"
+    path: "/etc/ssh/authorized_keys.{{ certdrop_user }}"
+    manage_dir: false
+    exclusive: true
+  when: certdrop_authorized_key | length > 0
+
+- name: certdrop | no key yet
+  ansible.builtin.debug:
+    msg: >-
+      certdrop_authorized_key is empty, so OPNsense cannot upload yet. Paste
+      its ACME SFTP identity (see roles/certdrop/defaults/main.yml) and run
+      runner.yml again.
+  when: certdrop_authorized_key | length == 0
+
+- name: certdrop | SFTP only, inside the chroot
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/20-certdrop.conf
+    mode: "0644"
+    content: |
+      # Managed by stage1-bootstrap (roles/certdrop).
+      Match User {{ certdrop_user }}
+        AuthorizedKeysFile /etc/ssh/authorized_keys.{{ certdrop_user }}
+        ChrootDirectory {{ certdrop_root }}
+        ForceCommand internal-sftp -u 0027
+        AllowTcpForwarding no
+        AllowAgentForwarding no
+        X11Forwarding no
+        PermitTTY no
+    validate: sshd -t -f %s
+  notify: reload sshd

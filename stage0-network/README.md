@@ -19,12 +19,14 @@ Two rules, both load-bearing:
 group_vars/all/network.yml     the ONLY place VLANs, subnets and policy are written
 inventory.yml                  two devices, both addressed from network.yml
 roles/comware/                 renders the full switch config, scp + configuration replace
-roles/opnsense/                REST API: route, outbound NAT, filter rules, Unbound, Kea, WireGuard
+roles/opnsense/                REST API: route, outbound NAT, filter rules, Unbound, Kea, WireGuard,
+                               ACME certificates and HAProxy for internal HTTPS
 playbooks/validate.yml         model self-consistency, no device contact
 playbooks/render.yml           render the switch config into build/, no device contact
-playbooks/verify.yml           read-only drift check on both devices
+playbooks/verify.yml           read-only drift check on both devices, and every HTTPS name
 playbooks/apply.yml            converge both devices (explicit confirmation required)
-tools/                         the same rendering, validation and drift check without Ansible
+tools/                         the same rendering, validation and drift check without Ansible;
+                               tls_check.py checks one name's certificate
 tests/                         hardware-free tests of all of the above
 ```
 
@@ -73,8 +75,9 @@ ln -s ~/code/homelab-secrets/stage0-network/vault.sops.yml group_vars/all/vault.
 The vault supplies `vault_comware_ssh_user`, `vault_comware_ssh_private_key`,
 `vault_opnsense_api_key` and `vault_opnsense_api_secret`, and for WireGuard
 `vault_opnsense_wireguard_private_key`, `vault_opnsense_wireguard_public_key`
-and `vault_opnsense_wireguard_peers`, and for dynamic DNS
-`vault_opnsense_cloudflare_ddns_token`.
+and `vault_opnsense_wireguard_peers`, for dynamic DNS
+`vault_opnsense_cloudflare_ddns_token`, and for internal HTTPS
+`vault_opnsense_cloudflare_acme_token` and `vault_opnsense_acme_email`.
 
 Dynamic DNS is managed once that token is in the vault: the `os-ddclient`
 plugin keeps `ddns.nltimv.com` (zone `nltimv.com`) on the WAN address through
@@ -130,6 +133,64 @@ tools/render.py -o /tmp/5130.cfg  # the same file Ansible would render
 tools/drift.py running.cfg        # diff a captured running config against it
 tests/test_stage0.py              # all of the above, plus the drift check itself
 ```
+
+## Internal HTTPS
+
+Every web UI has a name under `nltimv.net` with a Let's Encrypt certificate
+that renews and redeploys itself. The names resolve only inside the network
+(Unbound host overrides) and are listed once, in `network.yml` under `https`:
+
+| Name | Served by | Certificate | After each renewal |
+|---|---|---|---|
+| `router.nltimv.net` | the OPNsense GUI | wildcard `*.nltimv.net` | GUI restarts |
+| `semaphore.nltimv.net` | HAProxy on OPNsense, `10.100.97.1` | wildcard | HAProxy restarts |
+| `pve-vms1.nltimv.net:8006` | Proxmox itself | its own | uploaded through the Proxmox API |
+| `idrac-vms1.nltimv.net` | the iDRAC itself | its own (RSA) | uploaded to the runner over SFTP; a daily Semaphore job installs it |
+
+OPNsense's ACME client is the one issuer outside the cluster: one account, one
+DNS-01 validation with a Cloudflare token scoped to the `nltimv.net` zone, and
+the plugin's own cron renews 60 days after issue. The wildcard's key never
+leaves the router. Proxmox and the iDRAC are break-glass interfaces, so they
+serve TLS themselves, each with a certificate for its own name only, and do not
+depend on the proxy. The stage 3 cluster keeps cert-manager for its Gateways.
+
+**Publishing a web UI** is one entry under `https.services` with
+`proxy: { host, port }`, then `apply.yml`: the name, the HAProxy backend and
+the route to it follow, and the wildcard already covers it.
+
+HAProxy listens on its own address, a `/32` on the router's loopback, so the
+GUI keeps ports 80 and 443. The switch reaches it through its default route,
+like the VPN subnet. Untrusted VLANs never reach it: `router_access` limits
+VLAN 20 to DNS, DHCP, NTP and ping on every address the router owns, ahead of
+its `destination any` egress rule.
+
+**Once, by hand**, after the first apply that issues the wildcard:
+
+- *System → Settings → Administration*: **SSL certificate** = the
+  `*.nltimv.net` certificate, and **Listen interfaces** = the transit (LAN)
+  interface only, so the GUI does not also claim ports 80 and 443 on HAProxy's
+  address. Renewals then replace the certificate in place.
+- Delete the hand-made ACME certificates, account and validation once the
+  managed ones work. To adopt the account and validation instead, set
+  `opnsense_acme_account_name` and `opnsense_acme_validation_name` to their
+  names before the first apply.
+
+**Order on a fresh setup:** stage 1's `host.yml` first, which issues the
+Proxmox token this role reads from the homelab-secrets checkout, and
+`runner.yml`, which creates the SFTP drop. Then `apply.yml` here. Paste the
+ACME client's SFTP identity (*Services → ACME Client → Automations →
+homelab_deploy_idrac_vms1 → Show identity*) into stage 1's
+`certdrop_authorized_key`, run `runner.yml` again, and the next renewal (or
+*Issue/Renew* on the certificate) delivers it.
+
+**Secrets fields** the API never returns (the Cloudflare token, the Proxmox
+token) are written when their object is created. After changing one, run
+`apply.yml` once with `-e opnsense_acme_rotate_token=true` or
+`-e opnsense_acme_rotate_actions=true`.
+
+`verify.yml` connects to every name the way a browser does and fails on a
+certificate that does not verify or has under 21 days left, which is what a
+renewal that never reached its device looks like.
 
 ## What `apply.yml` does to the switch, and why in that order
 
@@ -214,3 +275,5 @@ These are the assumptions this code makes about hardware it cannot ask:
 | 4 | `oxlorg.opnsense` module arguments match what the router role passes, and the Kea API paths are current | `roles/opnsense` |
 | 5 | Comware echoes well-known ports by name (`dns`, `domain`, `bootps`) | Harmless but noisy: every verify would report drift. Fix the maps in `roles/comware/defaults/main.yml` |
 | 6 | `scp -O` (legacy protocol) works against the switch | Copying the config to `flash:` |
+| 7 | Filter rules accept `(self)` as a destination, and Virtual IPs accept `lo0` | `router_access`, HAProxy's address (`opnsense_self_network`, `opnsense_proxy_vip_interface`) |
+| 8 | The ACME API paths `settings/get` and `certificates/sign/<uuid>` are current | First issuance in `tasks/acme.yml` |
