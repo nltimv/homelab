@@ -1,0 +1,42 @@
+---
+# Check where token secrets will be written BEFORE issuing any: Proxmox
+# shows a secret once, so a token issued with nowhere to put it is lost.
+- name: api | the secrets repo checkout is where the vault symlink says
+  ansible.builtin.stat:
+    path: "{{ pve_api_secrets_repo }}/.sops.yaml"
+  delegate_to: localhost
+  become: false
+  register: api_sops_config
+
+- name: api | stop before issuing tokens with nowhere to keep them
+  ansible.builtin.assert:
+    that: api_sops_config.stat.exists
+    fail_msg: >-
+      {{ pve_api_secrets_repo }}/.sops.yaml does not exist, so new API token
+      secrets could not be saved. Point group_vars/all/vault.sops.yml at the
+      homelab-secrets checkout, or pass -e stage1_secrets_repo=<path>.
+    quiet: true
+
+- name: api | read roles, users and ACLs
+  ansible.builtin.command:
+    argv: [pveum, "{{ item }}", list, --output-format, json]
+  loop: [role, user, acl]
+  register: api_state
+  changed_when: false
+  check_mode: false
+
+- name: api | index them
+  ansible.builtin.set_fact:
+    api_roles: "{{ api_state.results[0].stdout | from_json | items2dict(key_name='roleid', value_name='privs') }}"
+    api_users: "{{ api_state.results[1].stdout | from_json | map(attribute='userid') | list }}"
+    api_acls: "{{ api_state.results[2].stdout | from_json }}"
+
+- name: api | one user, role and token per consumer
+  ansible.builtin.include_tasks: consumer.yml
+  loop: "{{ pve_api_consumers }}"
+  loop_control:
+    loop_var: consumer
+    label: "{{ consumer.name }}"
+
+- name: api | the exporter
+  ansible.builtin.import_tasks: exporter.yml

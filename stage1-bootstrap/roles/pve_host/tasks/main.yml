@@ -1,0 +1,28 @@
+---
+- name: pve | this is Proxmox VE 9 on Debian 13
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Debian'
+      - ansible_facts.distribution_release == pve_debian_codename
+    fail_msg: >-
+      Expected Proxmox VE 9 on Debian {{ pve_debian_codename }}, found
+      {{ ansible_facts.distribution }} {{ ansible_facts.distribution_release }}.
+    quiet: true
+
+- name: pve | package repositories
+  ansible.builtin.import_tasks: repos.yml
+
+- name: pve | name and address
+  ansible.builtin.import_tasks: hosts.yml
+
+- name: pve | time
+  ansible.builtin.import_tasks: time.yml
+
+- name: pve | alert mail
+  ansible.builtin.import_tasks: mail.yml
+
+- name: pve | disk and pool health
+  ansible.builtin.import_tasks: health.yml
+
+- name: pve | single-node cluster
+  ansible.builtin.import_tasks: cluster.yml

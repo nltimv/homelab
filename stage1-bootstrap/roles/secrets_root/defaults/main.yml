@@ -1,0 +1,33 @@
+---
+# The secrets root on the runner (§5.5): the age private key, so talhelper
+# and sops can decrypt talsecret.sops.yaml and the rest of homelab-secrets,
+# plus checkouts of both repos and the OpenTofu state directory (§5.3).
+#
+# The key is copied from the workstation, where it already is (it decrypts
+# this playbook's own vault). It never passes through any repo.
+secrets_root_age_key_file: >-
+  {{ lookup('env', 'SOPS_AGE_KEY_FILE') or (lookup('env', 'HOME') ~ '/.config/sops/age/keys.txt') }}
+
+# The workstation's homelab-secrets checkout, to check the key against the
+# recipient in its .sops.yaml.
+secrets_root_secrets_repo: "{{ stage1_secrets_repo }}"
+
+secrets_root_owner: semaphore
+secrets_root_home: /var/lib/semaphore
+
+# Checkouts for break-glass work on the runner. Semaphore clones its own
+# copies per job; these are for a person at a shell.
+secrets_root_checkout_dir: /var/lib/homelab
+secrets_root_public_repo: https://github.com/nltimv/homelab.git
+secrets_root_private_repo: git@github.com:nltimv/homelab-secrets.git
+secrets_root_branch: main
+
+# OpenTofu state for stage 2 lives here, on the runner, backed up with it by
+# PBS (§10: "runner LXC lost").
+secrets_root_tofu_state_dir: "{{ secrets_root_checkout_dir }}/tofu-state"
+
+# github.com's published ed25519 host key, pinned. Fingerprint
+# SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU, from
+# docs.github.com "GitHub's SSH key fingerprints".
+secrets_root_github_host_key: >-
+  github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl

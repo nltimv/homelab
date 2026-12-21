@@ -1,0 +1,24 @@
+# Managed by stage1-bootstrap from network.yml. Local edits are overwritten,
+# and changes made in the Proxmox UI are reported as drift by verify.yml.
+#
+# The switch port is a trunk with PVID {{ pve_trunk.pvid }} (§4.3): the host's own
+# address rides untagged, so this is a plain bridge with no VLAN sub-interface.
+# Guests choose a VLAN purely with their NIC's tag (bridge-vids below).
+
+auto lo
+iface lo inet loopback
+
+iface {{ pve_bridge_port }} inet manual
+
+auto vmbr0
+iface vmbr0 inet static
+    address {{ infra_hosts.pve.ip }}/{{ pve_mgmt_vlan.subnet | prefixlen }}
+    gateway {{ pve_mgmt_vlan.svi }}
+    bridge-ports {{ pve_bridge_port }}
+    bridge-stp off
+    bridge-fd 0
+    bridge-vlan-aware yes
+    # The tagged VLANs the switch permits on this trunk, untagged PVID excluded.
+    bridge-vids {{ pve_bridge_vids | join(' ') }}
+
+source /etc/network/interfaces.d/*

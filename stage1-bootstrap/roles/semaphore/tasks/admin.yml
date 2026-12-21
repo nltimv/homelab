@@ -1,0 +1,59 @@
+---
+- name: semaphore | log in as the admin
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/auth/login"
+    method: POST
+    body_format: json
+    body: { auth: "{{ semaphore_admin_login }}", password: "{{ semaphore_admin_password }}" }
+    status_code: [204, 400, 401]
+  register: semaphore_login
+  no_log: true
+
+- name: semaphore | does the admin exist
+  ansible.builtin.command:
+    argv: [semaphore, users, list, --config, "{{ semaphore_config }}"]
+  become: true
+  become_user: semaphore
+  register: semaphore_users
+  changed_when: false
+  when: semaphore_login.status != 204
+
+- name: semaphore | create the admin
+  ansible.builtin.command:
+    argv: [semaphore, users, add, --admin, --login, "{{ semaphore_admin_login }}",
+           --name, "{{ semaphore_admin_name }}", --email, "{{ semaphore_admin_email }}",
+           --password, "{{ semaphore_admin_password }}", --config, "{{ semaphore_config }}"]
+  become: true
+  become_user: semaphore
+  when:
+    - semaphore_login.status != 204
+    - semaphore_admin_login not in semaphore_users.stdout_lines
+  changed_when: true
+  no_log: true
+
+- name: semaphore | reset the admin's password to the vault's
+  ansible.builtin.command:
+    argv: [semaphore, users, change-by-login, --login, "{{ semaphore_admin_login }}",
+           --password, "{{ semaphore_admin_password }}", --config, "{{ semaphore_config }}"]
+  become: true
+  become_user: semaphore
+  when:
+    - semaphore_login.status != 204
+    - semaphore_admin_login in semaphore_users.stdout_lines
+  changed_when: true
+  no_log: true
+
+- name: semaphore | log in again
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/auth/login"
+    method: POST
+    body_format: json
+    body: { auth: "{{ semaphore_admin_login }}", password: "{{ semaphore_admin_password }}" }
+    status_code: 204
+  register: semaphore_login
+  no_log: true
+
+- name: semaphore | keep the session cookie for the API calls
+  ansible.builtin.set_fact:
+    semaphore_cookie: "{{ semaphore_login.cookies_string }}"
+  no_log: true

@@ -1,0 +1,70 @@
+---
+# The stage 2 toolchain, pinned (§5.3). The runner is the only thing that can
+# rebuild the cluster, so it carries exact versions with their SHA-256
+# rather than whatever is on a laptop. Bump a version and its checksum
+# together; the checksum is the release's own published one. @VERSION@ in a
+# url is replaced with the version.
+#
+# talosctl stays on the Talos line talhelper declares support for (v3.1.17:
+# LatestTalosVersion v1.13.9), and kubectl on the newest Kubernetes that line
+# supports (verify.yml renders a config with exactly these two, and talhelper
+# refuses an unsupported pair). Stage 2's talenv.yaml decides the cluster's
+# versions; move these with it.
+
+toolchain_bin_dir: /usr/local/bin
+
+toolchain_tools:
+  - name: tofu
+    version: "1.13.11"
+    url: "https://github.com/opentofu/opentofu/releases/download/v@VERSION@/tofu_@VERSION@_linux_amd64.tar.gz"
+    sha256: a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44
+    archive: true
+    binaries: [tofu]
+    version_cmd: [tofu, version]
+  - name: talhelper
+    version: "3.1.17"
+    url: "https://github.com/budimanjojo/talhelper/releases/download/v@VERSION@/talhelper_linux_amd64.tar.gz"
+    sha256: dff9162569004637b6a842c4020d909b0ffbc7fbbe2fca23a754708db95be204
+    archive: true
+    binaries: [talhelper]
+    version_cmd: [talhelper, --version]
+  - name: talosctl
+    version: "1.13.13"
+    url: "https://github.com/siderolabs/talos/releases/download/v@VERSION@/talosctl-linux-amd64"
+    sha256: 05221b13cfa84eb6da3c5438cdb50910ab7dd578250fc0e22f6fef20fdf462b2
+    archive: false
+    binaries: [talosctl]
+    version_cmd: [talosctl, version, --client, --short]
+  - name: kubectl
+    version: "1.36.8"
+    url: "https://dl.k8s.io/release/v@VERSION@/bin/linux/amd64/kubectl"
+    sha256: ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
+    archive: false
+    binaries: [kubectl]
+    version_cmd: [kubectl, version, --client]
+  - name: flux
+    version: "2.10.2"
+    url: "https://github.com/fluxcd/flux2/releases/download/v@VERSION@/flux_@VERSION@_linux_amd64.tar.gz"
+    sha256: bb8d4e122bbd22224ecbbd519e0ef65d74e2468410f4293ad56926d1db769544
+    archive: true
+    binaries: [flux]
+    version_cmd: [flux, version, --client]
+  - name: sops
+    version: "3.13.3"
+    url: "https://github.com/getsops/sops/releases/download/v@VERSION@/sops-v@VERSION@.linux.amd64"
+    sha256: e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
+    archive: false
+    binaries: [sops]
+    version_cmd: [sops, --version, --disable-version-check]
+  - name: age
+    version: "1.4.0"
+    url: "https://github.com/FiloSottile/age/releases/download/v@VERSION@/age-v@VERSION@-linux-amd64.tar.gz"
+    # age publishes no checksum file; this is the SHA-256 of the release
+    # tarball as downloaded on 2026-12-12.
+    sha256: 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+    archive: true
+    binaries: [age, age-keygen]
+    version_cmd: [age, --version]
+
+# Ansible for Semaphore's own Ansible tasks, in a virtualenv, pinned.
+toolchain_ansible_core_version: "2.22.1"

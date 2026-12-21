@@ -1,0 +1,41 @@
+---
+- name: lxc | the service account's public key is set
+  ansible.builtin.assert:
+    that: stage1_ssh_public_key is match('^ssh-ed25519 [A-Za-z0-9+/=]+( |$)')
+    fail_msg: Set stage1_ssh_public_key in group_vars/all/connection.yml.
+    quiet: true
+
+- name: lxc | the trunk's untagged VLAN
+  ansible.builtin.set_fact:
+    lxc_untagged_vlan: "{{ (ports | selectattr('type', 'equalto', 'trunk') | first).pvid }}"
+
+- name: lxc | every container has an address in network.yml
+  ansible.builtin.assert:
+    that:
+      - item.key in infra_hosts
+      - infra_hosts[item.key].ip | in_subnet((vlans | selectattr('id', 'equalto', infra_hosts[item.key].vlan) | first).subnet)
+    fail_msg: "{{ item.key }} needs an infra_hosts entry in network.yml, inside its VLAN's subnet."
+    quiet: true
+  loop: "{{ stage1_lxcs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: lxc | the kernel NFS server, for containers that need it
+  ansible.builtin.import_tasks: nfsd.yml
+  when: stage1_lxcs.values() | selectattr('nfsd', 'defined') | selectattr('nfsd') | list | length > 0
+
+- name: lxc | the container template
+  ansible.builtin.import_tasks: template.yml
+
+- name: lxc | stage the login key for pct create
+  ansible.builtin.copy:
+    dest: "{{ pve_lxc_key_file }}"
+    content: "{{ stage1_ssh_public_key }}\n"
+    mode: "0600"
+
+- name: lxc | each container
+  ansible.builtin.include_tasks: container.yml
+  loop: "{{ stage1_lxcs | dict2items }}"
+  loop_control:
+    loop_var: lxc
+    label: "{{ lxc.key }} ({{ lxc.value.vmid }})"

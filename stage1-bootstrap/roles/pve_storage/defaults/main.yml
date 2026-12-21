@@ -1,0 +1,38 @@
+---
+# Storage tiers (§2.3) and ZFS tuning (§5.1).
+
+# Pool and storage names are in group_vars/all/storage.yml: other roles and
+# verify.yml need them too.
+
+# The HDD pool (4x SAS, RAID-Z1), created by this role. Creating it destroys
+# whatever is on the disks, so it needs both of:
+#   - the disks, by stable ID (ls -l /dev/disk/by-id/, the scsi-/wwn- names,
+#     never sdX, which can change between boots)
+#   - -e confirm=create-hddpool on the command line
+# and it refuses any disk that still carries a partition table or signature.
+pve_hddpool_disks: []
+pve_hddpool_ashift: 12
+
+# Datasets on the HDD pool. `vm` backs the proxmox-hdd StorageClass through
+# the Proxmox storage below; `nas` is bind-mounted into the nas container;
+# `pbs` is reserved for the PBS local datastore (§7.7, phase 2b).
+pve_hdd_datasets:
+  - { name: "{{ pve_hdd_pool }}/vm" }
+  - { name: "{{ pve_hdd_pool }}/nas", recordsize: 1M }
+  - { name: "{{ pve_hdd_pool }}/pbs", recordsize: 1M }
+pve_hdd_storage_dataset: "{{ pve_hdd_pool }}/vm"
+
+# Properties on each pool's root dataset, inherited by everything under it.
+pve_zfs_pool_properties:
+  compression: lz4
+  atime: "off"
+  xattr: sa
+  acltype: posixacl
+
+# ≥16K on 3-disk RAID-Z1: 8K costs ~166% of nominal space (§2.2). Applies to
+# volumes created from now on; existing ones are reported, not rewritten.
+pve_zfs_blocksize: 16k
+
+# ARC cap. The default is half of RAM (256 GiB here); 96 GiB is a large read
+# cache and leaves the rest to guests (§5.1).
+pve_zfs_arc_max_gib: 96

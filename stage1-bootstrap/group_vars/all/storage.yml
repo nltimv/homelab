@@ -1,0 +1,14 @@
+---
+# The two ZFS tiers (§2.3), by pool name and by Proxmox storage ID. Shared by
+# the storage role, container creation (root disks go on the SSD tier) and
+# verify.yml.
+
+# The existing SSD pool (3x SATA SSD, RAID-Z1) and its Proxmox storage. Check
+# the storage ID under Datacenter -> Storage.
+pve_ssd_pool: ssdpool
+pve_ssd_storage: ssdpool
+
+# The HDD pool (4x SAS, RAID-Z1), created by roles/pve_storage, and the
+# storage that backs the proxmox-hdd StorageClass.
+pve_hdd_pool: hddpool
+pve_hdd_storage: hddpool

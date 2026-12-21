@@ -1,0 +1,21 @@
+---
+# Create the stage 1 containers on the Proxmox host, then trust their host
+# keys through it (_known_hosts.yml), then give each the common base.
+
+- name: Known hosts
+  ansible.builtin.import_playbook: _known_hosts.yml
+
+- name: Create the containers
+  hosts: proxmox
+  gather_facts: false
+  roles:
+    - pve_lxc
+
+- name: Trust the containers' host keys
+  ansible.builtin.import_playbook: _known_hosts.yml
+
+- name: Common base for every container
+  hosts: lxcs
+  gather_facts: false
+  roles:
+    - lxc_base

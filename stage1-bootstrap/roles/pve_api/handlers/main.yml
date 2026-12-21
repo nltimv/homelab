@@ -1,0 +1,6 @@
+---
+- name: restart pve-exporter
+  ansible.builtin.systemd_service:
+    name: prometheus-pve-exporter
+    state: restarted
+    daemon_reload: true

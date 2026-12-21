@@ -1,0 +1,14 @@
+---
+# runner: Semaphore, the pinned stage 2 toolchain, and the secrets root
+# (§5.3, §5.5). Stage 0 must never run from here (§4).
+
+- name: Known hosts
+  ansible.builtin.import_playbook: _known_hosts.yml
+
+- name: Configure the runner
+  hosts: runner
+  gather_facts: false
+  roles:
+    - toolchain
+    - semaphore
+    - secrets_root

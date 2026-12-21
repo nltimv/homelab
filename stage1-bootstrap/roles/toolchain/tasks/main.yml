@@ -1,0 +1,32 @@
+---
+# python3-packaging: the pip module imports it on the target to compare versions.
+- name: toolchain | packages
+  ansible.builtin.apt:
+    name: [git, python3-venv, python3-packaging, tar, gzip, unzip, openssh-client, jq]
+    state: present
+
+- name: toolchain | download area
+  ansible.builtin.file:
+    path: /var/cache/stage1-toolchain
+    state: directory
+    mode: "0755"
+
+- name: toolchain | each tool
+  ansible.builtin.include_tasks: tool.yml
+  loop: "{{ toolchain_tools }}"
+  loop_control:
+    loop_var: tool
+    label: "{{ tool.name }} {{ tool.version }}"
+
+- name: toolchain | ansible-core in a virtualenv
+  ansible.builtin.pip:
+    name: "ansible-core=={{ toolchain_ansible_core_version }}"
+    virtualenv: /opt/ansible
+    virtualenv_command: python3 -m venv
+
+- name: toolchain | ansible on the PATH
+  ansible.builtin.file:
+    src: /opt/ansible/bin/{{ item }}
+    dest: "{{ toolchain_bin_dir }}/{{ item }}"
+    state: link
+  loop: [ansible, ansible-playbook, ansible-galaxy, ansible-config, ansible-inventory]

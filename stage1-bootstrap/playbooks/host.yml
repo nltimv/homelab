@@ -1,0 +1,23 @@
+---
+# The Proxmox host (§5.1): packages, cluster, storage, network and firewall,
+# API tokens and the exporter.
+#
+#   ansible-playbook playbooks/host.yml
+#   ansible-playbook playbooks/host.yml -e confirm=network        # bridge/firewall change
+#   ansible-playbook playbooks/host.yml -e confirm=create-hddpool # first run, new pool
+
+- name: Known hosts
+  ansible.builtin.import_playbook: _known_hosts.yml
+
+- name: Configure the Proxmox host
+  hosts: proxmox
+  gather_facts: true
+  roles:
+    - role: pve_host
+      tags: [host]
+    - role: pve_storage
+      tags: [storage]
+    - role: pve_network
+      tags: [network]
+    - role: pve_api
+      tags: [api]

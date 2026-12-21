@@ -1,0 +1,22 @@
+---
+# The same expressions as roles/pve_lxc/tasks/container.yml, checked.
+- name: "{{ lxc.key }}: work out its NIC"
+  ansible.builtin.set_fact:
+    lxc_untagged_vlan: "{{ (ports | selectattr('type', 'equalto', 'trunk') | first).pvid }}"
+    lxc_vlan: "{{ vlans | selectattr('id', 'equalto', infra_hosts[lxc.key].vlan) | first }}"
+
+- name: "{{ lxc.key }}: the net0 string"
+  ansible.builtin.set_fact:
+    lxc_net0: >-
+      name=eth0,bridge=vmbr0,firewall=0,ip={{ infra_hosts[lxc.key].ip }}/{{ lxc_vlan.subnet | prefixlen }},gw={{ lxc_vlan.svi
+      }}{{ '' if lxc_vlan.id == lxc_untagged_vlan | int else ',tag=' ~ lxc_vlan.id }}
+
+- name: "{{ lxc.key }}: check it"
+  ansible.builtin.assert:
+    that: lxc_net0 == expected[lxc.key]
+    fail_msg: "{{ lxc.key }}: got {{ lxc_net0 }}"
+  vars:
+    expected:
+      netcore: name=eth0,bridge=vmbr0,firewall=0,ip=10.100.10.10/24,gw=10.100.10.2
+      runner: name=eth0,bridge=vmbr0,firewall=0,ip=10.100.10.11/24,gw=10.100.10.2
+      nas: name=eth0,bridge=vmbr0,firewall=0,ip=10.100.20.30/24,gw=10.100.20.2,tag=20

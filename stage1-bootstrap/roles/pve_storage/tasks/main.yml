@@ -1,0 +1,61 @@
+---
+- name: storage | list the pools
+  ansible.builtin.command: zpool list -H -o name
+  register: storage_pools
+  changed_when: false
+  check_mode: false
+
+- name: storage | the SSD pool exists
+  ansible.builtin.assert:
+    that: pve_ssd_pool in storage_pools.stdout_lines
+    fail_msg: >-
+      ZFS pool {{ pve_ssd_pool }} is not on this host (it has:
+      {{ storage_pools.stdout_lines | join(', ') or 'none' }}). Set pve_ssd_pool.
+    quiet: true
+
+- name: storage | the HDD pool
+  ansible.builtin.include_tasks: hddpool.yml
+  when: pve_hdd_pool not in storage_pools.stdout_lines
+
+- name: storage | pool-wide dataset properties
+  community.general.zfs:
+    name: "{{ item.0 }}"
+    state: present
+    extra_zfs_properties: "{{ {item.1.key: item.1.value} }}"
+  loop: "{{ [pve_ssd_pool, pve_hdd_pool] | product(pve_zfs_pool_properties | dict2items) | list }}"
+  loop_control:
+    label: "{{ item.0 }} {{ item.1.key }}={{ item.1.value }}"
+
+- name: storage | autotrim on the SSD pool only
+  ansible.builtin.command:
+    argv: [zpool, get, -H, -o, value, autotrim, "{{ item.pool }}"]
+  loop:
+    - { pool: "{{ pve_ssd_pool }}", want: "on" }
+    - { pool: "{{ pve_hdd_pool }}", want: "off" }
+  register: storage_autotrim
+  changed_when: false
+  check_mode: false
+
+- name: storage | set autotrim
+  ansible.builtin.command:
+    argv: [zpool, set, "autotrim={{ item.item.want }}", "{{ item.item.pool }}"]
+  loop: "{{ storage_autotrim.results }}"
+  loop_control:
+    label: "{{ item.item.pool }} autotrim={{ item.item.want }}"
+  when: item.stdout != item.item.want
+  changed_when: true
+
+- name: storage | datasets on the HDD pool
+  community.general.zfs:
+    name: "{{ item.name }}"
+    state: present
+    extra_zfs_properties: "{{ {'recordsize': item.recordsize} if item.recordsize is defined else {} }}"
+  loop: "{{ pve_hdd_datasets }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: storage | Proxmox storages
+  ansible.builtin.import_tasks: storages.yml
+
+- name: storage | ARC cap
+  ansible.builtin.import_tasks: arc.yml

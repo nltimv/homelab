@@ -1,0 +1,20 @@
+---
+- name: network | the bridge port must be named
+  ansible.builtin.assert:
+    that: pve_bridge_port is defined and pve_bridge_port | length > 0
+    fail_msg: >-
+      Set pve_bridge_port (host_vars/pve.yml or -e) to the 10G port facing the
+      switch, as `ip -br link` on the host names it.
+    quiet: true
+
+- name: network | the bridge port exists
+  ansible.builtin.stat:
+    path: /sys/class/net/{{ pve_bridge_port }}
+  register: pve_port_stat
+  failed_when: not pve_port_stat.stat.exists
+
+- name: network | model
+  ansible.builtin.import_tasks: model.yml
+
+- name: network | apply under a dead-man's rollback
+  ansible.builtin.include_tasks: guarded.yml

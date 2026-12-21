@@ -1,0 +1,295 @@
+---
+# The stage 1 exit criteria (§5, "Stage 1 exit criteria"), checked against
+# the running estate. Changes nothing that lasts: the test DNS record and the
+# DHCP test container are removed again.
+#
+#   ansible-playbook playbooks/verify.yml
+#   ansible-playbook playbooks/verify.yml -e verify_dhcp=false   # skip the relay test
+
+- name: Known hosts
+  ansible.builtin.import_playbook: _known_hosts.yml
+
+- name: Verify the Proxmox host
+  hosts: proxmox
+  gather_facts: true
+  vars:
+    verify_dhcp: true
+    verify_dhcp_vmid: 199
+  tasks:
+    - name: both pools are present
+      ansible.builtin.command: zpool list -H -o name,health
+      register: verify_pools
+      changed_when: false
+      failed_when: >-
+        (pve_ssd_pool ~ '\tONLINE') not in verify_pools.stdout_lines or
+        (pve_hdd_pool ~ '\tONLINE') not in verify_pools.stdout_lines
+
+    - name: storage, blocksize and volumes
+      ansible.builtin.include_role:
+        name: pve_storage
+        tasks_from: storages.yml
+
+    - name: no volume is left on a volblocksize under 16K
+      ansible.builtin.assert:
+        that: storage_small_volumes | length == 0
+        fail_msg: "Under 16K: {{ storage_small_volumes | join(', ') }}"
+        quiet: true
+
+    - name: vmbr0 is VLAN-aware
+      ansible.builtin.slurp:
+        src: /sys/class/net/vmbr0/bridge/vlan_filtering
+      register: verify_vlan_filtering
+      failed_when: (verify_vlan_filtering.content | b64decode | trim) != '1'
+
+    - name: bridge and firewall match network.yml
+      ansible.builtin.include_role:
+        name: pve_network
+      vars:
+        pve_guarded_report_only: true
+
+    - name: the single-node cluster exists
+      ansible.builtin.command: pvecm status
+      changed_when: false
+
+    - name: the PVE exporter serves metrics
+      ansible.builtin.uri:
+        url: "http://{{ infra_hosts.pve.ip }}:9221/pve?target=localhost"
+        return_content: true
+      register: verify_exporter
+      failed_when: "'pve_up' not in verify_exporter.content"
+
+    - name: a guest tagged with VLAN 20 gets an address by DHCP relay
+      when: verify_dhcp | bool
+      block:
+        - name: start a throwaway container on VLAN 20, addressed by DHCP
+          ansible.builtin.include_role:
+            name: pve_lxc
+            tasks_from: template.yml
+
+        - name: create it
+          ansible.builtin.command:
+            argv: [pct, create, "{{ verify_dhcp_vmid }}", "{{ stage1_lxc_template_storage }}:vztmpl/{{ lxc_template }}",
+                   --hostname, stage1-dhcp-test, --memory, "128", --swap, "0",
+                   --rootfs, "{{ stage1_lxc_storage }}:1", --unprivileged, "1", --features, nesting=1,
+                   --net0, "name=eth0,bridge=vmbr0,firewall=0,ip=dhcp,tag=20", --start, "1"]
+          changed_when: true
+
+        - name: wait for an address from the VLAN 20 pool
+          ansible.builtin.shell: |
+            set -o pipefail
+            pct exec {{ verify_dhcp_vmid }} -- ip -4 -o addr show dev eth0 | awk '{print $4}' | cut -d/ -f1
+          args:
+            executable: /bin/bash
+          register: verify_dhcp_addr
+          until: >-
+            verify_dhcp_addr.stdout | length > 0 and
+            verify_dhcp_addr.stdout | in_range(servers.dhcp_pool.start, servers.dhcp_pool.end)
+          retries: 30
+          delay: 2
+          changed_when: false
+          vars:
+            servers: "{{ vlans | selectattr('name', 'equalto', 'servers') | first }}"
+
+        - name: result
+          ansible.builtin.debug:
+            msg: "VLAN 20 test guest got {{ verify_dhcp_addr.stdout }} by relay."
+      always:
+        - name: remove the throwaway container
+          ansible.builtin.shell: |
+            pct stop {{ verify_dhcp_vmid }} 2>/dev/null
+            pct destroy {{ verify_dhcp_vmid }} --purge 2>/dev/null
+            true
+          changed_when: true
+
+- name: Known hosts (the containers)
+  ansible.builtin.import_playbook: _known_hosts.yml
+
+- name: Verify netcore
+  hosts: netcore
+  gather_facts: false
+  vars:
+    verify_record: "stage1-verify.{{ pdns_zone }}."
+    verify_api: "http://{{ pdns_address }}:{{ pdns_api_port }}/api/v1/servers/localhost/zones/{{ pdns_zone }}."
+  vars_files:
+    - ../roles/powerdns/defaults/main.yml
+  tasks:
+    - name: the zone answers authoritatively
+      ansible.builtin.command:
+        argv: [dig, +norec, +short, "@{{ pdns_address }}", "{{ pdns_zone }}", SOA]
+      register: verify_soa
+      changed_when: false
+      failed_when: verify_soa.stdout | length == 0
+
+    - name: a dynamic update through the API (what external-dns does)
+      block:
+        - name: add a test record
+          ansible.builtin.uri:
+            url: "{{ verify_api }}"
+            method: PATCH
+            headers: { X-API-Key: "{{ pdns_api_key }}" }
+            body_format: json
+            body:
+              rrsets:
+                - { name: "{{ verify_record }}", type: A, ttl: 60, changetype: REPLACE,
+                    records: [{ content: 192.0.2.1, disabled: false }] }
+            status_code: 204
+          no_log: true
+
+        - name: it resolves
+          ansible.builtin.command:
+            argv: [dig, +norec, +short, "@{{ pdns_address }}", "{{ verify_record }}", A]
+          register: verify_a
+          changed_when: false
+          failed_when: verify_a.stdout | trim != '192.0.2.1'
+      always:
+        - name: remove the test record
+          ansible.builtin.uri:
+            url: "{{ verify_api }}"
+            method: PATCH
+            headers: { X-API-Key: "{{ pdns_api_key }}" }
+            body_format: json
+            body:
+              rrsets:
+                - { name: "{{ verify_record }}", type: A, changetype: DELETE }
+            status_code: 204
+          no_log: true
+
+- name: Verify the runner
+  hosts: runner
+  gather_facts: false
+  vars_files:
+    - ../roles/toolchain/defaults/main.yml
+    - ../roles/semaphore/defaults/main.yml
+  tasks:
+    - name: each tool is the pinned version
+      ansible.builtin.command:
+        argv: "{{ item.version_cmd }}"
+      loop: "{{ toolchain_tools }}"
+      loop_control:
+        label: "{{ item.name }} {{ item.version }}"
+      register: verify_tool
+      changed_when: false
+      failed_when: verify_tool.rc != 0 or item.version not in verify_tool.stdout
+
+    - name: talhelper renders configs from an encrypted secret file
+      become: true
+      become_user: semaphore
+      block:
+        - name: scratch directory
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: .talhelper
+          register: verify_th
+
+        - name: generate, encrypt and render
+          ansible.builtin.shell: |
+            set -e
+            cd {{ verify_th.path }}
+            export SOPS_AGE_KEY_FILE=$HOME/.config/sops/age/keys.txt
+            recipient=$(age-keygen -y "$SOPS_AGE_KEY_FILE")
+            talhelper gensecret > talsecret.sops.yaml
+            sops --encrypt --age "$recipient" --in-place talsecret.sops.yaml
+            grep -q '^sops:' talsecret.sops.yaml
+            cat > talconfig.yaml <<'YAML'
+            clusterName: stage1-verify
+            endpoint: https://{{ (vlans | selectattr('name', 'equalto', 'servers') | first).allocations.talos_vip[0] }}:6443
+            talosVersion: v{{ (toolchain_tools | selectattr('name', 'equalto', 'talosctl') | first).version }}
+            kubernetesVersion: v{{ (toolchain_tools | selectattr('name', 'equalto', 'kubectl') | first).version }}
+            nodes:
+              - hostname: verify-cp
+                ipAddress: {{ (vlans | selectattr('name', 'equalto', 'servers') | first).allocations.control_plane[0] }}
+                controlPlane: true
+                installDisk: /dev/sda
+            YAML
+            talhelper genconfig -c talconfig.yaml -s talsecret.sops.yaml -o out
+            ls out/*verify-cp*.yaml
+          args:
+            executable: /bin/bash
+          changed_when: false
+      always:
+        - name: remove the scratch directory (it held a fresh, unused secret)
+          ansible.builtin.file:
+            path: "{{ verify_th.path }}"
+            state: absent
+          when: verify_th.path is defined
+
+    - name: Semaphore runs the smoke job
+      block:
+        - name: log in
+          ansible.builtin.uri:
+            url: "{{ semaphore_url }}/api/auth/login"
+            method: POST
+            body_format: json
+            body: { auth: "{{ semaphore_admin_login }}", password: "{{ semaphore_admin_password }}" }
+            status_code: 204
+          register: verify_login
+          no_log: true
+
+        - name: find the smoke template
+          ansible.builtin.uri:
+            url: "{{ semaphore_url }}/api/projects"
+            headers: { Cookie: "{{ verify_login.cookies_string }}" }
+          register: verify_projects
+
+        - name: its templates
+          ansible.builtin.uri:
+            url: "{{ semaphore_url }}/api/project/{{ verify_pid }}/templates"
+            headers: { Cookie: "{{ verify_login.cookies_string }}" }
+          register: verify_templates
+          vars:
+            verify_pid: "{{ (verify_projects.json | selectattr('name', 'equalto', semaphore_seed_project) | first).id }}"
+
+        - name: start it
+          ansible.builtin.uri:
+            url: "{{ semaphore_url }}/api/project/{{ verify_pid }}/tasks"
+            method: POST
+            headers: { Cookie: "{{ verify_login.cookies_string }}" }
+            body_format: json
+            body: { template_id: "{{ (verify_templates.json | selectattr('name', 'equalto', 'smoke') | first).id | int }}" }
+            status_code: 201
+          register: verify_task
+          vars:
+            verify_pid: "{{ (verify_projects.json | selectattr('name', 'equalto', semaphore_seed_project) | first).id }}"
+
+        - name: wait for it to finish
+          ansible.builtin.uri:
+            url: "{{ semaphore_url }}/api/project/{{ verify_task.json.project_id }}/tasks/{{ verify_task.json.id }}"
+            headers: { Cookie: "{{ verify_login.cookies_string }}" }
+          register: verify_task_state
+          until: verify_task_state.json.status in ['success', 'error', 'stopped']
+          retries: 60
+          delay: 5
+          failed_when: verify_task_state.json.status | default('') == 'error'
+
+- name: Verify the nas
+  hosts: nas
+  gather_facts: false
+  vars_files:
+    - ../roles/nas/defaults/main.yml
+  tasks:
+    - name: the NFS export is published to VLAN 20
+      ansible.builtin.command: exportfs -v
+      register: verify_exports
+      changed_when: false
+      failed_when: nas_root not in verify_exports.stdout
+
+    - name: the first household account can list the shares over SMB
+      ansible.builtin.command:
+        argv: [smbclient, -L, "{{ nas_address }}", -U, "{{ nas_users[0].name }}", -m, SMB3]
+      environment:
+        PASSWD: "{{ nas_users[0].password }}"
+      changed_when: false
+      when: nas_users | length > 0
+      no_log: true
+
+- name: The one check this cannot make
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: back up the secrets root
+      ansible.builtin.debug:
+        msg: >-
+          Stage 1 is verified. Its last exit criterion is yours: the age private
+          key must be in your password manager AND on an offline copy. Without
+          it, nothing in homelab-secrets can ever be decrypted again (§5.5).

@@ -1,0 +1,88 @@
+---
+# Least-privilege API access (§5.1): one PVE-realm user, role and token per
+# consumer, so the cluster's credential (CSI) cannot create VMs and the
+# exporter can only read.
+#
+# Tokens are privilege-separated (privsep 1) and the role is granted to both
+# the user and the token. Their secrets are shown by Proxmox exactly once, at
+# creation:
+#   - `secrets_repo`: written straight into the homelab-secrets checkout as a
+#     SOPS-encrypted file (pve_api_secrets_dir), for you to commit. Only the
+#     age *public* key is needed for that.
+#   - `host`: kept on the host for a service that runs there.
+
+pve_api_consumers:
+  - name: tofu
+    user: tofu@pve
+    token: stage2
+    comment: "stage 2 OpenTofu (bpg/proxmox) - creates and changes the cluster VMs"
+    role: HomelabTofu
+    # bpg/proxmox on PVE 9, trimmed to VM lifecycle: no user, realm, ACL or
+    # SDN administration (compare the provider's docs/index.md example).
+    privs:
+      - Datastore.Allocate
+      - Datastore.AllocateSpace
+      - Datastore.AllocateTemplate
+      - Datastore.Audit
+      - Mapping.Audit
+      - Mapping.Use
+      - Pool.Audit
+      - SDN.Audit
+      - SDN.Use
+      - Sys.Audit
+      - Sys.Console
+      - Sys.Modify
+      - VM.Allocate
+      - VM.Audit
+      - VM.Clone
+      - VM.Config.CDROM
+      - VM.Config.CPU
+      - VM.Config.Cloudinit
+      - VM.Config.Disk
+      - VM.Config.HWType
+      - VM.Config.Memory
+      - VM.Config.Network
+      - VM.Config.Options
+      - VM.Console
+      - VM.GuestAgent.Audit
+      - VM.Migrate
+      - VM.PowerMgmt
+      - VM.Snapshot
+    store: secrets_repo
+  - name: csi
+    user: kubernetes-csi@pve
+    token: csi
+    comment: "stage 3 proxmox-csi-plugin - attaches and allocates PV disks only"
+    role: HomelabCSI
+    # From proxmox-csi-plugin docs/install.md (no replication).
+    privs:
+      - VM.Audit
+      - VM.Config.Disk
+      - Datastore.Allocate
+      - Datastore.AllocateSpace
+      - Datastore.Audit
+    store: secrets_repo
+  - name: exporter
+    user: pve-exporter@pve
+    token: exporter
+    comment: "prometheus-pve-exporter on this host - read only"
+    role: PVEAuditor          # built in
+    store: host
+
+# Where `secrets_repo` tokens are written, on the workstation: the
+# homelab-secrets checkout the vault symlink points into
+# (group_vars/all/paths.yml).
+pve_api_secrets_repo: "{{ stage1_secrets_repo }}"
+pve_api_secrets_dir: "{{ pve_api_secrets_repo }}/stage1-bootstrap/pve-api-tokens"
+
+# A token that exists on the host but whose secret is nowhere to be found is
+# reported and left alone. -e pve_api_rotate=<name> deletes and recreates it.
+pve_api_rotate: ""
+
+pve_api_url: "https://{{ infra_hosts.pve.ip }}:8006/api2/json"
+
+# prometheus-pve-exporter on :9221 (§5.1, §7.5), read-only (PVEAuditor) API
+# token, issued above and kept on the host.
+pve_exporter_version: "3.12.0"
+pve_exporter_port: 9221
+pve_exporter_listen: "{{ infra_hosts.pve.ip }}"

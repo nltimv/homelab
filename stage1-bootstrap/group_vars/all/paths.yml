@@ -1,0 +1,7 @@
+---
+# The workstation's homelab-secrets checkout, wherever it lives: found by
+# following the vault symlink (group_vars/all/vault.sops.yml points at
+# <checkout>/stage1-bootstrap/vault.sops.yml). Set it with -e only if the
+# vault is not a symlink.
+stage1_secrets_repo: >-
+  {{ (playbook_dir ~ '/../group_vars/all/vault.sops.yml') | realpath | dirname | dirname }}

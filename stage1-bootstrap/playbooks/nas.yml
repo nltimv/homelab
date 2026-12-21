@@ -1,0 +1,11 @@
+---
+# nas: SMB + NFS on hddpool/nas (§5.4).
+
+- name: Known hosts
+  ansible.builtin.import_playbook: _known_hosts.yml
+
+- name: Configure the nas
+  hosts: nas
+  gather_facts: false
+  roles:
+    - nas

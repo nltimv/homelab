@@ -1,0 +1,46 @@
+---
+# Create the HDD pool. Destructive, so it takes the disks by stable ID, an
+# explicit confirmation, and blank disks only.
+
+- name: storage | list candidate disks
+  ansible.builtin.shell: |
+    set -o pipefail
+    ls -1 /dev/disk/by-id/ | grep -E '^(scsi|wwn|ata)-' | grep -v -- '-part[0-9]*$' | sort
+  args:
+    executable: /bin/bash
+  register: storage_disk_ids
+  changed_when: false
+  check_mode: false
+
+- name: storage | the HDD pool needs its disks named
+  ansible.builtin.fail:
+    msg: |
+      {{ pve_hdd_pool }} does not exist yet. To create it, set pve_hddpool_disks
+      (host_vars or -e) to the four SAS drives by ID and re-run with
+      -e confirm=create-hddpool. Disks this host has by ID:
+      {{ storage_disk_ids.stdout }}
+  when: pve_hddpool_disks | length == 0
+
+- name: storage | the HDD pool needs an explicit confirmation
+  ansible.builtin.fail:
+    msg: >-
+      This would create {{ pve_hdd_pool }} as RAID-Z1 on
+      {{ pve_hddpool_disks | join(', ') }}, destroying anything on them.
+      Re-run with -e confirm=create-hddpool to do it.
+  when: "'create-hddpool' not in (confirm | default('')).split(',')"
+
+- name: storage | each disk exists and is blank
+  ansible.builtin.command:
+    argv: [wipefs, --no-act, --noheadings, "{{ item }}"]
+  loop: "{{ pve_hddpool_disks }}"
+  register: storage_wipefs
+  changed_when: false
+  check_mode: false
+  failed_when: storage_wipefs.rc != 0 or storage_wipefs.stdout | length > 0
+
+- name: storage | create {{ pve_hdd_pool }}
+  ansible.builtin.command:
+    argv: "{{ ['zpool', 'create', '-o', 'ashift=' ~ pve_hddpool_ashift, '-o', 'autotrim=off',
+               '-O', 'compression=lz4', '-O', 'atime=off', '-O', 'xattr=sa', '-O', 'acltype=posixacl',
+               pve_hdd_pool, 'raidz1'] + pve_hddpool_disks }}"
+  changed_when: true

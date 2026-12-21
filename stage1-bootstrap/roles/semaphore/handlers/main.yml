@@ -1,0 +1,6 @@
+---
+- name: restart semaphore
+  ansible.builtin.systemd_service:
+    name: semaphore
+    state: restarted
+    daemon_reload: true
