@@ -15,6 +15,15 @@
   ansible.builtin.import_tasks: rules.yml
   when: opnsense_manage_rules | bool
 
+# Certificates before the proxy: its HTTPS frontend needs the wildcard.
+- name: opnsense | internal HTTPS certificates (ACME)
+  ansible.builtin.import_tasks: acme.yml
+  when: opnsense_manage_https | bool
+
+- name: opnsense | internal HTTPS proxy (HAProxy)
+  ansible.builtin.import_tasks: proxy.yml
+  when: opnsense_manage_https | bool
+
 - name: opnsense | internal DNS zone override
   ansible.builtin.import_tasks: dns.yml
   when: opnsense_manage_dns | bool

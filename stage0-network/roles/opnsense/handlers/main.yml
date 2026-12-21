@@ -12,7 +12,8 @@
 # Handlers run in the order they are listed below, not the order they were
 # notified: aliases and the route first (rules refer to them), then WireGuard
 # (its interface group must exist before rules on it load), then NAT, the
-# filter, and Unbound. Kea and ddclient apply themselves in their own tasks.
+# filter, and Unbound; HAProxy last, once its address and names exist. Kea,
+# ddclient and the ACME client apply themselves in their own tasks.
 
 - name: opnsense object changed
   ansible.builtin.assert:
@@ -33,6 +34,11 @@
     target: route
   when: not opnsense_verify_mode | bool
 
+- name: opnsense reload interface_vip
+  oxlorg.opnsense.reload:
+    target: interface_vip
+  when: not opnsense_verify_mode | bool
+
 - name: opnsense reload wireguard
   oxlorg.opnsense.reload:
     target: wireguard
@@ -51,4 +57,9 @@
 - name: opnsense reload unbound
   oxlorg.opnsense.reload:
     target: unbound
+  when: not opnsense_verify_mode | bool
+
+- name: opnsense reload haproxy
+  oxlorg.opnsense.reload:
+    target: haproxy
   when: not opnsense_verify_mode | bool

@@ -15,3 +15,27 @@
   notify:
     - opnsense object changed
     - opnsense reload unbound
+
+# The internal HTTPS names (network.yml `https`). Unbound answers them from
+# host overrides; nothing about them is published in the public zone. A
+# proxied name points at HAProxy, a direct one at its host. Matched on the
+# name alone, so a changed target updates the override instead of adding a
+# second one; an override made by hand for the same name is adopted.
+- name: opnsense | names for the internal HTTPS services
+  oxlorg.opnsense.unbound_host:
+    hostname: "{{ item.name }}"
+    domain: "{{ site.domain }}"
+    record_type: A
+    value: "{{ https.proxy_address if item.proxy is defined else infra_hosts[item.direct].ip }}"
+    description: "{{ opnsense_marker }} - {{ item.description | default(item.name) }}"
+    add_ptr: false
+    match_fields: [hostname, domain, record_type]
+    state: present
+    enabled: true
+  loop: "{{ https.services }}"
+  loop_control:
+    label: "{{ item.name }}.{{ site.domain }}"
+  when: opnsense_manage_https | bool
+  notify:
+    - opnsense object changed
+    - opnsense reload unbound

@@ -50,3 +50,41 @@
       ansible.builtin.include_role:
         name: opnsense
         tasks_from: verify
+
+# Every network.yml `https` name, checked the way a browser sees it: resolved
+# through Unbound, its certificate verified against the system trust store and
+# the name, with time to spare. A certificate that renewed on OPNsense but
+# never reached its device shows up here as one running out.
+- name: Verify internal HTTPS
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    https_min_days: 21
+  tasks:
+    - name: each name serves a valid certificate
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/../tools/tls_check.py"
+          - "{{ item.name }}.{{ site.domain }}"
+          - --port
+          - "{{ item.port | default(443) | string }}"
+          - --min-days
+          - "{{ https_min_days | string }}"
+      loop: "{{ https.services | default([]) }}"
+      loop_control:
+        label: "{{ item.name }}.{{ site.domain }}"
+      register: https_checks
+      changed_when: false
+      failed_when: false
+
+    - name: results
+      ansible.builtin.debug:
+        msg: "{{ https_checks.results | map(attribute='stdout') | list }}"
+
+    - name: all of them pass
+      ansible.builtin.assert:
+        that: https_checks.results | selectattr('rc', 'ne', 0) | list | length == 0
+        fail_msg: "{{ https_checks.results | selectattr('rc', 'ne', 0) | map(attribute='stdout') | list }}"
+        quiet: true

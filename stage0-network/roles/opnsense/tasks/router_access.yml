@@ -1,0 +1,72 @@
+---
+# network.yml `router_access`: an untrusted VLAN reaches the services listed
+# for it on the router (DNS, DHCP relay, NTP, ping) and nothing else of it.
+# Without this, its egress rule (`destination any`) would also reach the GUI,
+# the API and the HAProxy address, the last of which forwards into VLAN 10 and
+# would walk straight around the switch's servers -> mgmt ACL (§4.5).
+#
+# `(self)` is every address the router owns. Each VLAN gets its permits, then
+# one block; both sit ahead of the egress rules in the transit interface's
+# order.
+
+- name: opnsense | the permits, flattened
+  ansible.builtin.set_fact:
+    opnsense_router_access_rules: >-
+      {%- set out = [] -%}
+      {%- for entry in router_access -%}
+      {%- set subnet = (vlans | selectattr('name', 'equalto', entry.from) | first).subnet -%}
+      {%- for allow in entry.allow | default([]) -%}
+      {%- set _ = out.append({'from': entry.from, 'subnet': subnet, 'proto': allow.proto | upper,
+                              'port': allow.port | default('') | string, 'comment': allow.comment | default('')}) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{- out -}}
+
+- name: opnsense | permit each listed service on the router
+  oxlorg.opnsense.rule:
+    interface: "{{ opnsense_transit_interface }}"
+    direction: in
+    action: pass
+    quick: true
+    ip_protocol: inet
+    protocol: "{{ item.proto }}"
+    source_net: "{{ item.subnet }}"
+    destination_net: "{{ opnsense_self_network }}"
+    destination_port: "{{ item.port if item.proto != 'ICMP' else omit }}"
+    sequence: "{{ opnsense_rule_sequence_base + loop_index }}"
+    description: >-
+      {{ opnsense_marker }} - {{ item.from }} to the router:
+      {{ item.proto | lower }}{{ '/' ~ item.port if item.proto != 'ICMP' else '' }} {{ item.comment }}
+    match_fields: [description]
+    state: present
+    enabled: true
+  loop: "{{ opnsense_router_access_rules }}"
+  loop_control:
+    index_var: loop_index
+    label: "{{ item.from }} -> router {{ item.proto }} {{ item.port }}"
+  notify:
+    - opnsense object changed
+    - opnsense reload rule
+
+- name: opnsense | block everything else on the router
+  oxlorg.opnsense.rule:
+    interface: "{{ opnsense_transit_interface }}"
+    direction: in
+    action: block
+    quick: true
+    ip_protocol: inet
+    protocol: any
+    source_net: "{{ (vlans | selectattr('name', 'equalto', item.from) | first).subnet }}"
+    destination_net: "{{ opnsense_self_network }}"
+    sequence: "{{ opnsense_rule_sequence_base + 90 + loop_index }}"
+    description: "{{ opnsense_marker }} - {{ item.from }} to the router: nothing else"
+    match_fields: [description]
+    state: present
+    enabled: true
+  loop: "{{ router_access }}"
+  loop_control:
+    index_var: loop_index
+    label: "{{ item.from }} -> router: block"
+  notify:
+    - opnsense object changed
+    - opnsense reload rule

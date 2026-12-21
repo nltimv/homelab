@@ -1,0 +1,163 @@
+---
+# HAProxy on OPNsense for network.yml's proxied services (os-haproxy). One
+# HTTPS frontend on https.proxy_address with the wildcard certificate, routing
+# on the Host header to one backend per service; port 80 only redirects. The
+# wildcard's key never leaves the router, and a new service is one list entry.
+#
+# Reachable from the trusted tiers only: router_access keeps untrusted VLANs
+# off every address the router owns, this one included.
+
+- name: opnsense | the proxied services
+  ansible.builtin.set_fact:
+    opnsense_https_proxied: "{{ https.services | selectattr('proxy', 'defined') | list }}"
+    opnsense_proxy_wildcard_refid: "{{ opnsense_acme_refids.wildcard | default('') }}"
+
+- name: opnsense | os-haproxy plugin
+  oxlorg.opnsense.package:
+    name: os-haproxy
+    action: install
+  notify: opnsense object changed
+  when: opnsense_https_proxied | length > 0
+
+- name: opnsense | proxy
+  when: opnsense_https_proxied | length > 0
+  block:
+    - name: opnsense | HAProxy's address, {{ https.proxy_address }}/32 on the loopback
+      oxlorg.opnsense.interface_vip:
+        address: "{{ https.proxy_address }}/32"
+        interface: "{{ opnsense_proxy_vip_interface }}"
+        mode: ipalias
+        description: "{{ opnsense_marker }} - HAProxy (internal HTTPS)"
+        state: present
+      notify:
+        - opnsense object changed
+        - opnsense reload interface_vip
+
+    - name: opnsense | one server per service
+      oxlorg.opnsense.haproxy_server:
+        name: "homelab_{{ item.name | replace('-', '_') }}"
+        description: "{{ opnsense_marker }} - {{ item.description | default(item.name) }}"
+        address: "{{ infra_hosts[item.proxy.host].ip }}"
+        port: "{{ item.proxy.port }}"
+        mode: active
+        state: present
+        enabled: true
+      loop: "{{ opnsense_https_proxied }}"
+      loop_control:
+        label: "{{ item.name }} -> {{ item.proxy.host }}:{{ item.proxy.port }}"
+      notify:
+        - opnsense object changed
+        - opnsense reload haproxy
+
+    - name: opnsense | one backend per service
+      oxlorg.opnsense.haproxy_backend:
+        name: "homelab_{{ item.name | replace('-', '_') }}"
+        description: "{{ opnsense_marker }} - {{ item.description | default(item.name) }}"
+        mode: http
+        algorithm: source
+        linked_servers: ["homelab_{{ item.name | replace('-', '_') }}"]
+        health_check_enabled: true
+        # The backend speaks plain HTTP: tell it the client used HTTPS, and
+        # keep websockets (Semaphore's live task output) open.
+        custom_options: |-
+          http-request set-header X-Forwarded-Proto https
+          timeout tunnel 1h
+        state: present
+        enabled: true
+      loop: "{{ opnsense_https_proxied }}"
+      loop_control:
+        label: "{{ item.name }}"
+      notify:
+        - opnsense object changed
+        - opnsense reload haproxy
+
+    - name: opnsense | one Host match per service
+      oxlorg.opnsense.haproxy_acl:
+        name: "homelab_host_{{ item.name | replace('-', '_') }}"
+        description: "{{ opnsense_marker }} - {{ item.name }}.{{ site.domain }}"
+        expression: hdr
+        hdr: "{{ item.name }}.{{ site.domain }}"
+        state: present
+      loop: "{{ opnsense_https_proxied }}"
+      loop_control:
+        label: "{{ item.name }}.{{ site.domain }}"
+      notify:
+        - opnsense object changed
+        - opnsense reload haproxy
+
+    - name: opnsense | route each name to its backend
+      oxlorg.opnsense.haproxy_action:
+        name: "homelab_route_{{ item.name | replace('-', '_') }}"
+        description: "{{ opnsense_marker }} - {{ item.name }}.{{ site.domain }}"
+        test_type: if
+        linked_acls: ["homelab_host_{{ item.name | replace('-', '_') }}"]
+        operator: and
+        kind: use_backend
+        use_backend: "homelab_{{ item.name | replace('-', '_') }}"
+        state: present
+      loop: "{{ opnsense_https_proxied }}"
+      loop_control:
+        label: "{{ item.name }}"
+      notify:
+        - opnsense object changed
+        - opnsense reload haproxy
+
+    - name: opnsense | plain HTTP only redirects
+      oxlorg.opnsense.haproxy_action:
+        name: homelab_redirect_https
+        description: "{{ opnsense_marker }} - HTTP to HTTPS"
+        kind: http-request
+        http_request_action: redirect
+        http_request_redirect: scheme https code 301
+        state: present
+      notify:
+        - opnsense object changed
+        - opnsense reload haproxy
+
+    - name: opnsense | the wildcard is not issued yet
+      ansible.builtin.debug:
+        msg: >-
+          The HTTPS frontend needs the {{ opnsense_https_wildcard }} certificate,
+          which does not exist yet{{ ' (check mode issues nothing)' if ansible_check_mode else '' }}.
+      when: not opnsense_proxy_wildcard_refid
+      changed_when: true
+      notify: opnsense object changed
+
+    - name: opnsense | HTTPS frontend on {{ https.proxy_address }}:443
+      oxlorg.opnsense.haproxy_frontend:
+        name: homelab_https
+        description: "{{ opnsense_marker }} - internal HTTPS"
+        bind: ["{{ https.proxy_address }}:443"]
+        mode: http
+        ssl_enabled: true
+        ssl_certificates: ["{{ opnsense_proxy_wildcard_refid }}"]
+        ssl_default_certificate: "{{ opnsense_proxy_wildcard_refid }}"
+        forward_for: true
+        linked_actions: "{{ opnsense_https_proxied | map(attribute='name') | map('replace', '-', '_')
+                            | map('regex_replace', '^', 'homelab_route_') | list }}"
+        state: present
+        enabled: true
+      when: opnsense_proxy_wildcard_refid | length > 0
+      notify:
+        - opnsense object changed
+        - opnsense reload haproxy
+
+    - name: opnsense | HTTP frontend on {{ https.proxy_address }}:80
+      oxlorg.opnsense.haproxy_frontend:
+        name: homelab_http
+        description: "{{ opnsense_marker }} - redirect to HTTPS"
+        bind: ["{{ https.proxy_address }}:80"]
+        mode: http
+        linked_actions: [homelab_redirect_https]
+        state: present
+        enabled: true
+      notify:
+        - opnsense object changed
+        - opnsense reload haproxy
+
+    - name: opnsense | HAProxy on
+      oxlorg.opnsense.haproxy_general_settings:
+        enabled: true
+      notify:
+        - opnsense object changed
+        - opnsense reload haproxy
