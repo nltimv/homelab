@@ -84,7 +84,7 @@
   ansible.builtin.set_fact:
     opnsense_https_proxied: "{{ https.services | selectattr('proxy', 'defined') | list }}"
     opnsense_https_device_certs: >-
-      {{ https.services | selectattr('direct', 'defined')
+      {{ https.services | selectattr('direct', 'defined') | selectattr('deploy', 'defined')
          | selectattr('deploy', 'in', ['proxmox', 'idrac']) | list }}
     opnsense_https_gui: "{{ https.services | selectattr('deploy', 'defined') | selectattr('deploy', 'equalto', 'gui') | list | length > 0 }}"
 

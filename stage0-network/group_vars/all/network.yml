@@ -251,6 +251,8 @@ router_access:
 #              idrac    dropped on the runner over SFTP; a daily Semaphore job
 #                       installs it on the iDRAC when it changes
 #            `port` is where it serves TLS, when that is not 443.
+#            Without `deploy`, a direct entry is only a name: for hosts that
+#            serve no web UI (the nas: SMB and NFS), so no certificate.
 #
 # Only the trusted tiers (mgmt, clients, VPN) reach the proxy: see
 # router_access above.
@@ -265,3 +267,4 @@ https:
     - { name: pve-vms1,   direct: pve,      deploy: proxmox, port: 8006, description: "Proxmox VE" }
     - { name: idrac-vms1, direct: idrac,    deploy: idrac,   description: "R640 iDRAC" }
     - { name: semaphore,  proxy: { host: runner, port: 3000 }, description: "Semaphore UI" }
+    - { name: nas,        direct: nas,                       description: "nas LXC: SMB + NFS (name only)" }

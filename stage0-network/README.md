@@ -146,6 +146,7 @@ that renews and redeploys itself. The names resolve only inside the network
 | `semaphore.nltimv.net` | HAProxy on OPNsense, `10.100.97.1` | wildcard | HAProxy restarts |
 | `pve-vms1.nltimv.net:8006` | Proxmox itself | its own | uploaded through the Proxmox API |
 | `idrac-vms1.nltimv.net` | the iDRAC itself | its own (RSA) | uploaded to the runner over SFTP; a daily Semaphore job installs it |
+| `nas.nltimv.net` | the nas LXC (SMB, NFS) | none: a name only | |
 
 OPNsense's ACME client is the one issuer outside the cluster: one account, one
 DNS-01 validation with a Cloudflare token scoped to the `nltimv.net` zone, and

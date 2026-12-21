@@ -217,8 +217,8 @@ def main() -> int:
             else:
                 if service["direct"] not in model["infra_hosts"]:
                     fail(f"{label}: direct host {service['direct']} is not in infra_hosts")
-                if service.get("deploy") not in ("gui", "proxmox", "idrac"):
-                    fail(f"{label}: deploy must be gui, proxmox or idrac")
+                if "deploy" in service and service["deploy"] not in ("gui", "proxmox", "idrac"):
+                    fail(f"{label}: deploy must be gui, proxmox or idrac, or left out for a name only")
                 if not 1 <= int(service.get("port", 443)) <= 65535:
                     fail(f"{label}: port out of range")
         deploys = [s.get("deploy") for s in https["services"] if "direct" in s]

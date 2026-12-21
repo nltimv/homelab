@@ -152,6 +152,13 @@ check(
     not validate_model(mutate(**{f"https.services.{semaphore}.name": "router"})),
     "two services with the same name are rejected",
 )
+nas = next(i for i, s in enumerate(MODEL["https"]["services"]) if s["name"] == "nas")
+check("deploy" not in MODEL["https"]["services"][nas] and validate_model(copy.deepcopy(MODEL)),
+      "a direct entry without deploy (a name only) is accepted")
+check(
+    not validate_model(mutate(**{f"https.services.{nas}.direct": "nonexistent"})),
+    "a name-only entry pointing at an unknown host is rejected",
+)
 check(
     not validate_model(mutate(**{"https.services.0.deploy": "scp"})),
     "an unknown deploy method is rejected",

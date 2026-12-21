@@ -72,7 +72,9 @@
           - "{{ item.port | default(443) | string }}"
           - --min-days
           - "{{ https_min_days | string }}"
-      loop: "{{ https.services | default([]) }}"
+      # Name-only entries (direct, no deploy) serve no TLS.
+      loop: "{{ https.services | default([]) | rejectattr('direct', 'defined') | list
+                + (https.services | default([]) | selectattr('deploy', 'defined') | list) }}"
       loop_control:
         label: "{{ item.name }}.{{ site.domain }}"
       register: https_checks

@@ -8,7 +8,7 @@ when the Kubernetes estate is down (PLAN.md §5):
 | Proxmox host `pve` | `10.100.10.41` | repos, single-node cluster, ZFS tiers, VLAN-aware `vmbr0`, host firewall, API tokens, PVE exporter, alert mail; serves `pve-vms1.nltimv.net:8006` |
 | LXC `netcore` (110) | `10.100.10.10` | PowerDNS, authoritative for `internal.nltimv.net` only |
 | LXC `runner` (111) | `10.100.10.11` | Semaphore UI (`https://semaphore.nltimv.net`), the pinned stage 2 toolchain, the age key, both repos, the iDRAC certificate drop |
-| LXC `nas` (130) | `10.100.20.30` | SMB + NFS on `hddpool/nas` |
+| LXC `nas` (130) | `10.100.20.30` | SMB + NFS on `hddpool/nas`, as `nas.nltimv.net` |
 
 Run it from the workstation. It is idempotent: a second run changes nothing.
 
