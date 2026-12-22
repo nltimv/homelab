@@ -47,10 +47,55 @@
     description: "{{ opnsense_marker }}"
     email: "{{ opnsense_acme_email or omit }}"
     ca: "{{ opnsense_acme_ca }}"
-    register: true
+    # Registered below instead: the collection asks to register a new account
+    # before it knows the account's id, which the API answers with a 404.
+    register: false
     state: present
     enabled: true
   notify: opnsense object changed
+
+- name: opnsense | read the account back
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/acmeclient/settings/get"
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+  register: opnsense_acme_account_read
+  changed_when: false
+  check_mode: false
+
+# statusCode 200 is a registered account; anything else (100 when new) is not.
+- name: opnsense | the account as the router has it
+  ansible.builtin.set_fact:
+    opnsense_acme_account: >-
+      {{ (opnsense_acme_account_read.json.acmeclient.accounts.account | default({}) or {})
+         | dict2items | selectattr('value.name', 'equalto', opnsense_acme_account_name)
+         | first | default({}) }}
+
+- name: opnsense | the account is not registered with Let's Encrypt yet
+  ansible.builtin.debug:
+    msg: "{{ opnsense_acme_account_name }} is not registered yet; apply registers it."
+  when: (opnsense_acme_account.value.statusCode | default('') | string) != '200'
+  changed_when: true
+  notify: opnsense object changed
+
+- name: opnsense | register it
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/acmeclient/accounts/register/{{ opnsense_acme_account.key }}"
+    method: POST
+    body_format: json
+    body: {}
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+    timeout: 120
+  when:
+    - not opnsense_dry_run | bool
+    - opnsense_acme_account.key is defined
+    - (opnsense_acme_account.value.statusCode | default('') | string) != '200'
+  changed_when: true
 
 # The token is write-only in the API, and the collection reports a DNS-01
 # validation as changed on every run for that reason. So it is written only
