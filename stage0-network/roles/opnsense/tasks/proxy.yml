@@ -40,6 +40,11 @@
       register: opnsense_haproxy_read
       changed_when: false
       check_mode: false
+      # A plugin installed earlier in this run has its API a little later: the
+      # install finishes in the background.
+      until: opnsense_haproxy_read.status == 200
+      retries: 30
+      delay: 10
 
     - name: opnsense | what HAProxy already has, by name
       ansible.builtin.set_fact:
