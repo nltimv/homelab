@@ -97,6 +97,32 @@
     - (opnsense_acme_account.value.statusCode | default('') | string) != '200'
   changed_when: true
 
+# What acme.sh will do with the token, asked of Cloudflare first: find the
+# zone by name (needs Zone Read). Without this a bad token only shows up on
+# the router as "invalid domain" during issuance.
+- name: opnsense | the Cloudflare token can see {{ site.domain }}
+  ansible.builtin.uri:
+    url: "https://api.cloudflare.com/client/v4/zones?name={{ site.domain }}"
+    headers:
+      Authorization: "Bearer {{ opnsense_acme_cloudflare_token }}"
+    status_code: [200, 400, 401, 403]
+  register: opnsense_acme_cf_zone
+  check_mode: false
+  no_log: true
+
+- name: opnsense | it does
+  ansible.builtin.assert:
+    that:
+      - opnsense_acme_cf_zone.status == 200
+      - opnsense_acme_cf_zone.json.result | default([]) | length == 1
+    fail_msg: >-
+      vault_opnsense_cloudflare_acme_token cannot see the {{ site.domain }} zone
+      (HTTP {{ opnsense_acme_cf_zone.status }},
+      {{ opnsense_acme_cf_zone.json.result | default([]) | length }} zones,
+      errors: {{ opnsense_acme_cf_zone.json.errors | default([]) | map(attribute='message') | join('; ') or 'none' }}).
+      It needs Zone > Zone > Read and Zone > DNS > Edit on {{ site.domain }}.
+    quiet: true
+
 # The token is write-only in the API, and the collection reports a DNS-01
 # validation as changed on every run for that reason. So it is written only
 # when the validation is missing, or when a rotation is asked for.

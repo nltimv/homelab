@@ -114,8 +114,9 @@ opnsense_acme_account_name: homelab-letsencrypt
 opnsense_acme_ca: letsencrypt
 opnsense_acme_email: "{{ vault_opnsense_acme_email | default('') }}"
 opnsense_acme_validation_name: homelab-cloudflare
-# A Cloudflare API token with Zone > DNS > Edit on the site.domain zone only.
-opnsense_acme_cloudflare_token: "{{ vault_opnsense_cloudflare_acme_token | default('') }}"
+# A Cloudflare API token on the site.domain zone with Zone > Zone > Read (acme.sh
+# looks the zone up by name) and Zone > DNS > Edit.
+opnsense_acme_cloudflare_token: "{{ vault_opnsense_cloudflare_acme_token | default('') | trim }}"
 # The API never returns the token, so it cannot be compared: it is written
 # when the validation is created, and again on a run with this set to true.
 opnsense_acme_rotate_token: false

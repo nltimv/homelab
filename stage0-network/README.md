@@ -149,8 +149,9 @@ that renews and redeploys itself. The names resolve only inside the network
 | `nas.nltimv.net` | the nas LXC (SMB, NFS) | none: a name only | |
 
 OPNsense's ACME client is the one issuer outside the cluster: one account, one
-DNS-01 validation with a Cloudflare token scoped to the `nltimv.net` zone, and
-the plugin's own cron renews 60 days after issue. The wildcard's key never
+DNS-01 validation with a Cloudflare token scoped to the `nltimv.net` zone
+(*Zone > Zone > Read* and *Zone > DNS > Edit*; apply checks both against
+Cloudflare before it touches the router), and the plugin's own cron renews 60 days after issue. The wildcard's key never
 leaves the router. Proxmox and the iDRAC are break-glass interfaces, so they
 serve TLS themselves, each with a certificate for its own name only, and do not
 depend on the proxy. The stage 3 cluster keeps cert-manager for its Gateways.
