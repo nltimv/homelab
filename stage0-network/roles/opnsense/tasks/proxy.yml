@@ -154,7 +154,9 @@
         operator: and
         kind: http-request
         http_request_action: redirect
-        http_request_redirect: scheme https code 301
+        # The redirect itself goes in the option field; the template renders
+        # `http-request <action> <option>`.
+        http_request_option: scheme https code 301
         state: present
       notify:
         - opnsense object changed
