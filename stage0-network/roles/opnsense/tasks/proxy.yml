@@ -6,6 +6,10 @@
 #
 # Reachable from the trusted tiers only: router_access keeps untrusted VLANs
 # off every address the router owns, this one included.
+#
+# In check mode (verify.yml) nothing is created, so an object that links to one
+# that does not exist yet is not compared: the module would only fail to
+# resolve the link. The missing object is already reported as drift.
 
 - name: opnsense | the proxied services
   ansible.builtin.set_fact:
@@ -17,11 +21,37 @@
     name: os-haproxy
     action: install
   notify: opnsense object changed
+  register: opnsense_haproxy_plugin
   when: opnsense_https_proxied | length > 0
 
 - name: opnsense | proxy
-  when: opnsense_https_proxied | length > 0
+  when:
+    - opnsense_https_proxied | length > 0
+    # Without the plugin there is no API to compare against.
+    - not (ansible_check_mode and opnsense_haproxy_plugin is changed)
   block:
+    - name: opnsense | read the HAProxy configuration
+      ansible.builtin.uri:
+        url: "{{ opnsense_url }}/api/haproxy/settings/get"
+        url_username: "{{ opnsense_api_key }}"
+        url_password: "{{ opnsense_api_secret }}"
+        force_basic_auth: true
+        validate_certs: "{{ opnsense_ssl_verify }}"
+      register: opnsense_haproxy_read
+      changed_when: false
+      check_mode: false
+
+    - name: opnsense | what HAProxy already has, by name
+      ansible.builtin.set_fact:
+        opnsense_haproxy_existing: >-
+          {%- set out = {} -%}
+          {%- set h = opnsense_haproxy_read.json.haproxy | default({}) -%}
+          {%- for kind, path in [('servers', 'server'), ('backends', 'backend'), ('acls', 'acl'), ('actions', 'action')] -%}
+          {%- set _ = out.update({kind: ((h[kind] | default({}))[path] | default({}) or {})
+                                        | dict2items | map(attribute='value.name') | list}) -%}
+          {%- endfor -%}
+          {{- out -}}
+
     - name: opnsense | HAProxy's address, {{ https.proxy_address }}/32 on the loopback
       oxlorg.opnsense.interface_vip:
         address: "{{ https.proxy_address }}/32"
@@ -67,6 +97,9 @@
       loop: "{{ opnsense_https_proxied }}"
       loop_control:
         label: "{{ item.name }}"
+      when: >-
+        not ansible_check_mode
+        or ('homelab_' ~ item.name | replace('-', '_')) in opnsense_haproxy_existing.servers
       notify:
         - opnsense object changed
         - opnsense reload haproxy
@@ -98,6 +131,10 @@
       loop: "{{ opnsense_https_proxied }}"
       loop_control:
         label: "{{ item.name }}"
+      when: >-
+        not ansible_check_mode
+        or (('homelab_host_' ~ item.name | replace('-', '_')) in opnsense_haproxy_existing.acls
+            and ('homelab_' ~ item.name | replace('-', '_')) in opnsense_haproxy_existing.backends)
       notify:
         - opnsense object changed
         - opnsense reload haproxy
@@ -137,7 +174,13 @@
                             | map('regex_replace', '^', 'homelab_route_') | list }}"
         state: present
         enabled: true
-      when: opnsense_proxy_wildcard_refid | length > 0
+      when:
+        - opnsense_proxy_wildcard_refid | length > 0
+        - >-
+          not ansible_check_mode
+          or opnsense_https_proxied | map(attribute='name') | map('replace', '-', '_')
+             | map('regex_replace', '^', 'homelab_route_')
+             | difference(opnsense_haproxy_existing.actions) | list | length == 0
       notify:
         - opnsense object changed
         - opnsense reload haproxy
@@ -151,6 +194,7 @@
         linked_actions: [homelab_redirect_https]
         state: present
         enabled: true
+      when: not ansible_check_mode or 'homelab_redirect_https' in opnsense_haproxy_existing.actions
       notify:
         - opnsense object changed
         - opnsense reload haproxy

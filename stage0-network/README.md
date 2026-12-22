@@ -277,4 +277,4 @@ These are the assumptions this code makes about hardware it cannot ask:
 | 5 | Comware echoes well-known ports by name (`dns`, `domain`, `bootps`) | Harmless but noisy: every verify would report drift. Fix the maps in `roles/comware/defaults/main.yml` |
 | 6 | `scp -O` (legacy protocol) works against the switch | Copying the config to `flash:` |
 | 7 | Filter rules accept `(self)` as a destination, and Virtual IPs accept `lo0` | `router_access`, HAProxy's address (`opnsense_self_network`, `opnsense_proxy_vip_interface`) |
-| 8 | The ACME API paths `settings/get` and `certificates/sign/<uuid>` are current | First issuance in `tasks/acme.yml` |
+| 8 | The ACME API paths `settings/get` and `certificates/sign/<uuid>` are current | First issuance in `tasks/acme_objects.yml` |
