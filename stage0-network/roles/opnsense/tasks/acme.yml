@@ -24,4 +24,4 @@
 # as drift; the plugin's API does not exist yet, so there is nothing to compare.
 - name: opnsense | ACME objects
   ansible.builtin.import_tasks: acme_objects.yml
-  when: not (ansible_check_mode and opnsense_acme_plugin is changed)
+  when: not (opnsense_dry_run | bool and opnsense_acme_plugin is changed)

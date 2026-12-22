@@ -222,7 +222,7 @@
       The router has: {{ _found | join(', ') if _found else 'none' }}.
     success_msg: "Automations present: {{ _wanted | join(', ') }}"
     quiet: true
-  when: not ansible_check_mode
+  when: not opnsense_dry_run | bool
 
 - name: opnsense | certificates
   oxlorg.opnsense.acme_certificate:
@@ -240,7 +240,7 @@
   loop_control:
     label: "{{ item.cn }}"
   when: >-
-    not ansible_check_mode
+    not opnsense_dry_run | bool
     or (opnsense_acme_account_name in opnsense_acme_existing_accounts
         and opnsense_acme_validation_name in opnsense_acme_existing_validations
         and item.actions | difference(opnsense_acme_existing_actions) | length == 0)
@@ -296,7 +296,7 @@
     validate_certs: "{{ opnsense_ssl_verify }}"
   loop: "{{ opnsense_acme_unissued }}"
   when:
-    - not ansible_check_mode
+    - not opnsense_dry_run | bool
     - item in opnsense_acme_certs_state
   changed_when: true
 
@@ -317,7 +317,7 @@
   delay: 10
   changed_when: false
   when:
-    - not ansible_check_mode
+    - not opnsense_dry_run | bool
     - opnsense_acme_unissued | length > 0
 
 - name: opnsense | the issued certificates' references

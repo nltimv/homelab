@@ -28,7 +28,7 @@
   when:
     - opnsense_https_proxied | length > 0
     # Without the plugin there is no API to compare against.
-    - not (ansible_check_mode and opnsense_haproxy_plugin is changed)
+    - not (opnsense_dry_run | bool and opnsense_haproxy_plugin is changed)
   block:
     - name: opnsense | read the HAProxy configuration
       ansible.builtin.uri:
@@ -98,7 +98,7 @@
       loop_control:
         label: "{{ item.name }}"
       when: >-
-        not ansible_check_mode
+        not opnsense_dry_run | bool
         or ('homelab_' ~ item.name | replace('-', '_')) in opnsense_haproxy_existing.servers
       notify:
         - opnsense object changed
@@ -132,7 +132,7 @@
       loop_control:
         label: "{{ item.name }}"
       when: >-
-        not ansible_check_mode
+        not opnsense_dry_run | bool
         or (('homelab_host_' ~ item.name | replace('-', '_')) in opnsense_haproxy_existing.acls
             and ('homelab_' ~ item.name | replace('-', '_')) in opnsense_haproxy_existing.backends)
       notify:
@@ -155,7 +155,7 @@
       ansible.builtin.debug:
         msg: >-
           The HTTPS frontend needs the {{ opnsense_https_wildcard }} certificate,
-          which does not exist yet{{ ' (check mode issues nothing)' if ansible_check_mode else '' }}.
+          which does not exist yet{{ ' (check mode issues nothing)' if opnsense_dry_run | bool else '' }}.
       when: not opnsense_proxy_wildcard_refid
       changed_when: true
       notify: opnsense object changed
@@ -177,7 +177,7 @@
       when:
         - opnsense_proxy_wildcard_refid | length > 0
         - >-
-          not ansible_check_mode
+          not opnsense_dry_run | bool
           or opnsense_https_proxied | map(attribute='name') | map('replace', '-', '_')
              | map('regex_replace', '^', 'homelab_route_')
              | difference(opnsense_haproxy_existing.actions) | list | length == 0
@@ -194,7 +194,7 @@
         linked_actions: [homelab_redirect_https]
         state: present
         enabled: true
-      when: not ansible_check_mode or 'homelab_redirect_https' in opnsense_haproxy_existing.actions
+      when: not opnsense_dry_run | bool or 'homelab_redirect_https' in opnsense_haproxy_existing.actions
       notify:
         - opnsense object changed
         - opnsense reload haproxy
