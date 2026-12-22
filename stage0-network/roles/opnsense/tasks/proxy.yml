@@ -148,6 +148,10 @@
       oxlorg.opnsense.haproxy_action:
         name: homelab_redirect_https
         description: "{{ opnsense_marker }} - HTTP to HTTPS"
+        # Required by the API even without a condition; with no linked ACLs
+        # the action applies to every request.
+        test_type: if
+        operator: and
         kind: http-request
         http_request_action: redirect
         http_request_redirect: scheme https code 301
