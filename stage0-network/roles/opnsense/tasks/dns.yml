@@ -28,7 +28,6 @@
     record_type: A
     value: "{{ https.proxy_address if item.proxy is defined else infra_hosts[item.direct].ip }}"
     description: "{{ opnsense_marker }} - {{ item.description | default(item.name) }}"
-    add_ptr: false
     match_fields: [hostname, domain, record_type]
     state: present
     enabled: true
