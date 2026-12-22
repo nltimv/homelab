@@ -1,0 +1,93 @@
+# Stage 0: the switch and the router. Run from the repo root as
+# `task stage0:<name>`, or from this directory as `task <name>`.
+#
+# Every task here runs from the workstation. The device tasks refuse to run on
+# the runner LXC: it sits behind the switch it would be reconfiguring.
+version: "3"
+
+vars:
+  VAULT: group_vars/all/vault.sops.yml
+
+tasks:
+  setup:
+    desc: Install the stage 0 Ansible collections (pinned oxlorg.opnsense from git)
+    cmds:
+      - ansible-galaxy collection install -r requirements.yml --force
+
+  # --- offline -------------------------------------------------------------
+
+  validate:
+    desc: Check network.yml against its own invariants (offline)
+    cmds:
+      - ansible-playbook playbooks/validate.yml {{.CLI_ARGS}}
+
+  render:
+    desc: Render the switch config into build/ (offline)
+    cmds:
+      - ansible-playbook playbooks/render.yml {{.CLI_ARGS}}
+
+  diff:
+    desc: Show what your edits to network.yml change in the switch config, against the committed golden file (offline)
+    cmds:
+      # diff exits 1 when the files differ; that is the expected outcome.
+      - tools/render.py | diff -u --label golden --label rendered tests/golden/5130.cfg - || true
+
+  test:
+    desc: What CI runs - validate, golden-file check, tests (offline, no Ansible)
+    cmds:
+      - tools/validate.py
+      - tools/render.py --check tests/golden/5130.cfg
+      - tests/test_stage0.py
+
+  golden:
+    desc: Rewrite tests/golden/5130.cfg after an intended change to the switch config
+    cmds:
+      - tools/render.py -o tests/golden/5130.cfg
+      - git diff --stat -- tests/golden/5130.cfg
+
+  drift:file:
+    desc: "Diff a captured running config against network.yml: task stage0:drift:file -- running.cfg [--strict]"
+    requires:
+      vars: [CLI_ARGS]
+    cmds:
+      - tools/drift.py {{.CLI_ARGS}}
+
+  # --- against the devices -------------------------------------------------
+
+  verify:
+    desc: Read-only drift check on the switch and the router
+    deps: [_preflight]
+    cmds:
+      - ansible-playbook playbooks/verify.yml {{.CLI_ARGS}}
+
+  apply:
+    desc: Converge the switch and the router onto network.yml (asks first)
+    deps: [_preflight]
+    prompt: Apply stage 0 to the switch AND the router? Keep the serial adapter within reach.
+    interactive: true
+    cmds:
+      - ansible-playbook playbooks/apply.yml -e confirm=apply {{.CLI_ARGS}}
+
+  apply:switch:
+    desc: Converge only the switch (asks first)
+    deps: [_preflight]
+    prompt: Apply stage 0 to the switch? Keep the serial adapter within reach.
+    interactive: true
+    cmds:
+      - ansible-playbook playbooks/apply.yml -e confirm=apply --limit switches {{.CLI_ARGS}}
+
+  apply:router:
+    desc: Converge only the router (asks first)
+    deps: [_preflight]
+    prompt: Apply stage 0 to the router?
+    interactive: true
+    cmds:
+      - ansible-playbook playbooks/apply.yml -e confirm=apply --limit routers {{.CLI_ARGS}}
+
+  _preflight:
+    internal: true
+    preconditions:
+      - sh: '[ "$(hostname -s)" != runner ]'
+        msg: Stage 0 never runs from the runner LXC; run it from the workstation.
+      - sh: test -e {{.VAULT}}
+        msg: "{{.VAULT}} is missing; symlink it from homelab-secrets (see README)."

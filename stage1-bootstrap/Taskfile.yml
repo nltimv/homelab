@@ -1,0 +1,92 @@
+# Stage 1: the Proxmox host and its three containers. Run from the repo root
+# as `task stage1:<name>`, or from this directory as `task <name>`.
+#
+# The risky steps still need their own word, passed as CONFIRM:
+#   task stage1:site CONFIRM=network
+#   task stage1:host CONFIRM=create-hddpool,network
+# Without it the run prints the diff and stops before the risky change.
+version: "3"
+
+vars:
+  VAULT: group_vars/all/vault.sops.yml
+  # -e confirm=... only when CONFIRM is set on the command line
+  CONFIRM_ARG: '{{if .CONFIRM}}-e confirm={{.CONFIRM}}{{end}}'
+
+tasks:
+  setup:
+    desc: Install the stage 1 Ansible collections
+    cmds:
+      - ansible-galaxy collection install -r requirements.yml
+
+  # --- offline -------------------------------------------------------------
+
+  validate:
+    desc: Check the stage 1 model against network.yml (offline)
+    cmds:
+      - ansible-playbook playbooks/validate.yml {{.CLI_ARGS}}
+
+  test:
+    desc: What CI runs - syntax-check every playbook, validate, render tests (offline)
+    cmds:
+      - for p in playbooks/*.yml tests/render.yml; do ansible-playbook --syntax-check "$p" || exit 1; done
+      - ansible-playbook playbooks/validate.yml
+      - ansible-playbook tests/render.yml
+
+  # --- against the estate --------------------------------------------------
+
+  bootstrap:
+    desc: Once per Proxmox install - create the key-only service account (asks root's password)
+    deps: [_preflight]
+    interactive: true
+    cmds:
+      - ansible-playbook playbooks/bootstrap.yml --ask-pass {{.CLI_ARGS}}
+
+  site:
+    desc: "Everything, in order (host, lxcs, netcore, nas, runner). CONFIRM=network,create-hddpool for the risky steps"
+    deps: [_preflight]
+    interactive: true
+    cmds:
+      - ansible-playbook playbooks/site.yml {{.CONFIRM_ARG}} {{.CLI_ARGS}}
+
+  host:
+    desc: "The Proxmox host. TAGS=host,storage,network,api to limit; CONFIRM=network,create-hddpool"
+    deps: [_preflight]
+    interactive: true
+    cmds:
+      - ansible-playbook playbooks/host.yml {{if .TAGS}}--tags {{.TAGS}}{{end}} {{.CONFIRM_ARG}} {{.CLI_ARGS}}
+
+  lxcs:
+    desc: Create the stage 1 containers and give each the common base
+    deps: [_preflight]
+    cmds:
+      - ansible-playbook playbooks/lxcs.yml {{.CLI_ARGS}}
+
+  netcore:
+    desc: netcore - PowerDNS for the internal zone
+    deps: [_preflight]
+    cmds:
+      - ansible-playbook playbooks/netcore.yml {{.CLI_ARGS}}
+
+  nas:
+    desc: nas - SMB and NFS on hddpool/nas
+    deps: [_preflight]
+    cmds:
+      - ansible-playbook playbooks/nas.yml {{.CLI_ARGS}}
+
+  runner:
+    desc: runner - Semaphore, the pinned toolchain and the secrets root
+    deps: [_preflight]
+    cmds:
+      - ansible-playbook playbooks/runner.yml {{.CLI_ARGS}}
+
+  verify:
+    desc: "The stage 1 exit criteria against the running estate. VERIFY_DHCP=false skips the relay test"
+    deps: [_preflight]
+    cmds:
+      - ansible-playbook playbooks/verify.yml {{if .VERIFY_DHCP}}-e verify_dhcp={{.VERIFY_DHCP}}{{end}} {{.CLI_ARGS}}
+
+  _preflight:
+    internal: true
+    preconditions:
+      - sh: test -e {{.VAULT}}
+        msg: "{{.VAULT}} is missing; symlink it from homelab-secrets (see README)."
