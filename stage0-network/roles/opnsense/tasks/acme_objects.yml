@@ -194,6 +194,36 @@
       {%- endfor -%}
       {{- out -}}
 
+# The certificate module resolves its restart automations by name and, when
+# one is missing, fails with a collection bug ("'list' object has no attribute
+# 'join'") instead of naming it. Check here first, against what the router
+# has right now, so a missing automation is named.
+- name: opnsense | read the automations back
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/acmeclient/settings/get"
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+  register: opnsense_acme_actions_read
+  changed_when: false
+  check_mode: false
+
+- name: opnsense | every automation a certificate links to exists
+  vars:
+    _found: >-
+      {{ (opnsense_acme_actions_read.json.acmeclient.actions.action | default({}) or {})
+         | dict2items | map(attribute='value.name') | list }}
+    _wanted: "{{ opnsense_acme_certificates | map(attribute='actions') | flatten | unique | list }}"
+  ansible.builtin.assert:
+    that: _wanted | difference(_found) | length == 0
+    fail_msg: >-
+      Automations missing on the router: {{ _wanted | difference(_found) | join(', ') }}.
+      The router has: {{ _found | join(', ') if _found else 'none' }}.
+    success_msg: "Automations present: {{ _wanted | join(', ') }}"
+    quiet: true
+  when: not ansible_check_mode
+
 - name: opnsense | certificates
   oxlorg.opnsense.acme_certificate:
     name: "{{ item.cn }}"
