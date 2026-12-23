@@ -4,8 +4,9 @@
     render_cilium.py            write cilium/cilium.yaml
     render_cilium.py --check    fail if it is not up to date (CI)
 
-The chart comes from the pinned release tag of github.com/cilium/cilium; set
-CILIUM_CHART to a local chart directory to use that instead. Every object gets
+The chart is the published one, from helm.cilium.io. Set CILIUM_CHART to an
+unpacked copy of it to work without that host; the chart in Cilium's source tree
+is not the same, as it lacks the image digests. Every object gets
 the annotations Helm puts on what it owns, so that stage 3's HelmRelease can
 adopt the running Cilium as an upgrade.
 """
