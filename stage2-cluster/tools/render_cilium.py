@@ -12,6 +12,7 @@ it lacks the image digests. Every object gets the annotations Helm puts on what
 it owns, so that the HelmRelease can adopt the running Cilium as an upgrade.
 """
 
+import difflib
 import os
 import pathlib
 import re
@@ -56,6 +57,8 @@ def main() -> int:
     text = render()
     if "--check" in sys.argv[1:]:
         if OUT.read_text() != text:
+            sys.stdout.writelines(difflib.unified_diff(
+                OUT.read_text().splitlines(True), text.splitlines(True), "committed", "rendered", n=2))
             print("cilium/cilium.yaml is out of date: run `task stage2:render`", file=sys.stderr)
             return 1
         print("cilium/cilium.yaml is up to date")
