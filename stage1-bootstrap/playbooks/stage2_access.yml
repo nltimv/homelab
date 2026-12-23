@@ -1,0 +1,44 @@
+---
+# Copy the cluster's kubeconfig and talosconfig from the runner, where every
+# stage 2 job renders them, to stage2-cluster/clusterconfig/ (gitignored).
+# Both are admin credentials.
+
+- name: Known hosts
+  ansible.builtin.import_playbook: _known_hosts.yml
+
+- name: Cluster credentials
+  hosts: runner
+  gather_facts: false
+  vars:
+    access_dir: "{{ playbook_dir }}/../../stage2-cluster/clusterconfig"
+  tasks:
+    - name: a private directory
+      ansible.builtin.file:
+        path: "{{ access_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+
+    - name: read them
+      ansible.builtin.slurp:
+        src: "/var/lib/homelab/stage2/clusterconfig/{{ item }}"
+      loop: [kubeconfig, talosconfig]
+      register: access_files
+      no_log: true
+
+    - name: write them
+      ansible.builtin.copy:
+        dest: "{{ access_dir }}/{{ item.item }}"
+        content: "{{ item.content | b64decode }}"
+        mode: "0600"
+      loop: "{{ access_files.results }}"
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: use them
+      ansible.builtin.debug:
+        msg:
+          - "export KUBECONFIG={{ access_dir | realpath }}/kubeconfig"
+          - "export TALOSCONFIG={{ access_dir | realpath }}/talosconfig"

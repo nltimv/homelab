@@ -1,0 +1,57 @@
+---
+# Bring the running cluster to the versions in talenv.yaml (§6.4): Talos node
+# by node, control plane first, then Kubernetes. Nodes already there are
+# skipped, so a run that stopped halfway is simply run again.
+#
+#   Semaphore: homelab > stage2-upgrade > Run
+
+- name: Upgrade
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: Secrets and machine configs
+      ansible.builtin.import_tasks: tasks/prepare.yml
+
+    - name: Credentials
+      ansible.builtin.import_tasks: tasks/kubeconfig.yml
+
+    - name: Start from a healthy cluster
+      ansible.builtin.import_tasks: tasks/health.yml
+
+    - name: A snapshot first
+      ansible.builtin.import_tasks: tasks/snapshot.yml
+
+    - name: Talos, one node at a time
+      ansible.builtin.include_tasks: tasks/upgrade_node.yml
+      loop: "{{ (stage2_nodes | selectattr('controlPlane') | list) + (stage2_nodes | rejectattr('controlPlane') | list) }}"
+      loop_control:
+        loop_var: this_node
+        label: "{{ this_node.hostname }}"
+
+    - name: The Kubernetes version each control-plane node runs
+      ansible.builtin.shell: |
+        set -o pipefail
+        talosctl -e {{ item }} -n {{ item }} get machineconfig v1alpha1 -o yaml | grep -oE 'kube-apiserver:v[0-9.]+' | sort -u | head -1 | cut -d: -f2
+      args:
+        executable: /bin/bash
+      environment: "{{ stage2_env }}"
+      loop: "{{ stage2_cp }}"
+      register: upgrade_k8s_now
+      changed_when: false
+
+    - name: Kubernetes
+      ansible.builtin.command:
+        argv: [talosctl, -e, "{{ stage2_cp | join(',') }}", -n, "{{ stage2_cp[0] }}", upgrade-k8s,
+               --to, "{{ stage2_versions.kubernetesVersion | regex_replace('^v', '') }}",
+               --with-docs=false, --with-examples=false]
+      environment: "{{ stage2_env }}"
+      when: upgrade_k8s_now.results | map(attribute='stdout') | difference([stage2_versions.kubernetesVersion]) | length > 0
+      changed_when: true
+
+    - name: The rest of the machine config
+      ansible.builtin.import_tasks: tasks/configure.yml
+
+    - name: Healthy at the end
+      ansible.builtin.include_tasks: tasks/health.yml

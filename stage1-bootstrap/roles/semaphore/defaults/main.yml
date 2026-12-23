@@ -50,7 +50,7 @@ semaphore_access_key_encryption: "{{ vault_semaphore_access_key_encryption }}"
 # A first project, so a fresh runner has a job to run (stage 1 exit
 # criterion): the public repo, a localhost inventory, and a template running
 # stage1-bootstrap/playbooks/smoke.yml, which prints every pinned tool's
-# version. Stage 2's own templates come with stage 2.
+# version.
 semaphore_seed: true
 semaphore_seed_project: homelab
 semaphore_seed_repo_url: https://github.com/nltimv/homelab.git
@@ -66,3 +66,7 @@ semaphore_idrac_cert_schedule: "17 5 * * *"
 semaphore_idrac_credentials_file: /etc/homelab/idrac-cert.json
 semaphore_idrac_user: "{{ vault_idrac_cert_user | default('') }}"
 semaphore_idrac_password: "{{ vault_idrac_cert_password | default('') }}"
+
+# Stage 2's jobs, defined next to their playbooks. Seeded like the rest:
+# created by name if missing, then left to the UI.
+semaphore_seed_stage2_jobs: "{{ (lookup('ansible.builtin.file', role_path ~ '/../../../stage2-cluster/jobs.yml') | from_yaml).jobs }}"

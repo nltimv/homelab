@@ -1,0 +1,14 @@
+---
+# Snapshot etcd and the OpenTofu state (§6.8). Scheduled daily in Semaphore.
+
+- name: Etcd snapshot
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: Secrets and machine configs
+      ansible.builtin.import_tasks: tasks/prepare.yml
+
+    - name: The snapshot
+      ansible.builtin.import_tasks: tasks/snapshot.yml

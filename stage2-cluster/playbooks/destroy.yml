@@ -1,0 +1,40 @@
+---
+# Destroy every VM of the cluster, and with them etcd and everything on the
+# nodes' own disks. stage2-cluster builds it again, empty or from a snapshot.
+#
+#   Semaphore: homelab > stage2-destroy, confirm = the cluster's name
+
+- name: Destroy the cluster
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: Really
+      ansible.builtin.assert:
+        that: confirm | default('') == stage2_cluster
+        fail_msg: "This destroys the whole cluster. Run it with confirm = {{ stage2_cluster }}."
+        quiet: true
+
+    - name: Secrets and machine configs
+      ansible.builtin.import_tasks: tasks/prepare.yml
+
+    - name: Which nodes are up
+      ansible.builtin.import_tasks: tasks/probe.yml
+      vars:
+        probe_retries: 1
+
+    - name: Is there anything to keep
+      ansible.builtin.include_tasks: tasks/etcd_state.yml
+      when: stage2_cp | map('extract', stage2_state) | select('equalto', 'configured') | list | length > 0
+
+    # skip_snapshot=true is for a cluster too broken to snapshot.
+    - name: A last snapshot
+      ansible.builtin.include_tasks: tasks/snapshot.yml
+      when: stage2_has_data | default(false) and not skip_snapshot | default(false) | bool
+
+    - name: Destroy the VMs
+      ansible.builtin.import_tasks: tasks/tofu.yml
+      vars:
+        tofu_apply: true
+        tofu_destroy: true

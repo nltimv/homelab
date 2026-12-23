@@ -1,0 +1,8 @@
+# The cluster's versions, substituted into talconfig.yaml by talhelper and read
+# by OpenTofu and the jobs. An upgrade is a change here, merged, then the
+# stage2-upgrade job.
+#
+# The runner's pinned talosctl and kubectl (stage1-bootstrap/roles/toolchain)
+# move with these; tools/validate.py holds them to the same minor version.
+talosVersion: v1.13.13
+kubernetesVersion: v1.36.8

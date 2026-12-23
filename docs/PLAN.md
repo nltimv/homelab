@@ -866,7 +866,9 @@ Each step is a Semaphore job; the whole chain is one job that runs them in order
    `helm install`. Cilium's `k8sServiceHost`/`k8sServicePort` point at **KubePrism**
    (`localhost:7445`), Talos's local API-server proxy — the standard way to give the CNI an API
    endpoint before there is a service network to provide one.
-7. **`flux bootstrap`** against `stage3-platform/`, and install the `sops-age` Secret (§5.5).
+7. **Flux**, applied from the manifests committed in `stage3-platform/` rather than with
+   `flux bootstrap`, which would need write access to GitHub from the runner; and the
+   `sops-age` Secret (§5.5).
    From here on, stage 3 is continuously reconciled and stage 2 goes quiet until a version bump.
 
 ### 6.3 Node images
@@ -983,14 +985,15 @@ Flux on the workload cluster, reconciling `stage3/`.
 
 ### 7.1 The stage 2 / stage 3 boundary
 Explicit rule: **stage 2 owns everything required for the cluster to reach the point where Flux
-can run** — CNI and Flux itself, installed as talhelper `inlineManifests` during bootstrap
-(§6.2). **Stage 3 owns everything above that line**, including CSI drivers and storage classes.
+can run** — the CNI, as a talhelper `inlineManifest`, and Flux itself, applied by the bootstrap
+job (§6.2). **Stage 3 owns everything above that line**, including CSI drivers and storage classes.
 Without this rule, CNI ownership in particular ends up ambiguous.
 
 Cilium is the awkward case, because it is installed by stage 2 and then *configured* by stage 3.
 Resolve it the usual way: stage 2 embeds a minimal Cilium sufficient to make nodes Ready, and
 stage 3's `HelmRelease` adopts and owns it from there — same release name and namespace, so the
-first reconcile is an upgrade rather than a conflict.
+first reconcile is an upgrade rather than a conflict. From then on the embedded copy has to track
+the `HelmRelease`, because `talosctl upgrade-k8s` applies the inline manifests again.
 
 ### 7.2 Layout
 
@@ -1169,7 +1172,8 @@ homelab/
 │   ├── tofu/                  # VM definitions, bpg/proxmox provider, state backend
 │   ├── cilium/                # values rendered into talhelper inlineManifests
 │   ├── clusterconfig/         # gitignored — rendered output, never committed
-│   └── maintenance/           # scheduled + manual job definitions
+│   ├── playbooks/             # one per job, run on the runner
+│   └── jobs.yml               # scheduled + manual job definitions (Semaphore templates)
 └── stage3-platform/           # reconciled by workload-cluster Flux
     ├── clusters/homelab/
     ├── infrastructure/

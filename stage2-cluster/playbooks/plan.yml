@@ -1,0 +1,41 @@
+---
+# What stage2-cluster would do now. Changes nothing.
+
+- name: Plan
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: Secrets and machine configs
+      ansible.builtin.import_tasks: tasks/prepare.yml
+
+    - name: The VMs
+      ansible.builtin.import_tasks: tasks/tofu.yml
+      vars:
+        confirm: delete-vm      # only planning: show deletions, do not stop
+
+    - name: Which nodes are up
+      ansible.builtin.import_tasks: tasks/probe.yml
+      vars:
+        probe_retries: 1
+
+    - name: Compare each running node with its rendered config
+      ansible.builtin.command:
+        argv: [talosctl, -e, "{{ item.ipAddress }}", -n, "{{ item.ipAddress }}", apply-config, --dry-run,
+               --file, "{{ stage2_config }}/{{ stage2_cluster }}-{{ item.hostname }}.yaml"]
+      environment: "{{ stage2_env }}"
+      loop: "{{ stage2_nodes }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      when: stage2_state[item.ipAddress] == 'configured'
+      register: plan_diff
+      changed_when: false
+      no_log: true          # the diff can hold keys
+
+    - name: Nodes whose config would change
+      ansible.builtin.debug:
+        msg: >-
+          {{ plan_diff.results | rejectattr('skipped', 'defined')
+             | rejectattr('stdout', 'search', 'No changes[.]') | rejectattr('stderr', 'search', 'No changes[.]')
+             | map(attribute='item.hostname') | list }}

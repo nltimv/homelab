@@ -1,0 +1,46 @@
+---
+# Stage 2's Semaphore templates. Stage 1's runner.yml creates them in the
+# `homelab` project (roles/semaphore, seed.yml), by name and only if missing.
+#
+#   playbook   from the repo root
+#   ask        what Semaphore asks before a run; passed on as extra vars
+#   schedule   cron; created switched off, to be turned on in the UI
+
+jobs:
+  - name: stage2-plan
+    description: "What stage2-cluster would do now. Changes nothing."
+    playbook: stage2-cluster/playbooks/plan.yml
+
+  - name: stage2-cluster
+    description: "Build the cluster, or bring it in line with Git: VMs, Talos, etcd, Cilium, Flux. Safe to run any time."
+    playbook: stage2-cluster/playbooks/cluster.yml
+    ask:
+      - { name: restore_from, title: "Restore etcd from", description: "Only for an empty cluster: `latest` or a snapshot's file name. Leave empty otherwise." }
+      - { name: confirm, title: "Confirm", description: "`delete-vm` if you took a node out of talconfig.yaml. Leave empty otherwise." }
+
+  - name: stage2-verify
+    description: "The stage 2 exit criteria: nodes, versions, Cilium, etcd, certificate expiry, Flux, snapshots. Changes nothing."
+    playbook: stage2-cluster/playbooks/verify.yml
+    schedule: "30 6 * * 1"
+
+  - name: stage2-upgrade
+    description: "Upgrade Talos and Kubernetes to the versions in talenv.yaml, one node at a time."
+    playbook: stage2-cluster/playbooks/upgrade.yml
+
+  - name: stage2-replace
+    description: "Destroy one node's VM and build it again. The rest keeps running."
+    playbook: stage2-cluster/playbooks/replace.yml
+    ask:
+      - { name: node, title: "Node", description: "Its name in talconfig.yaml, such as talos-w1.", required: true }
+
+  - name: stage2-etcd-snapshot
+    description: "Snapshot etcd and the OpenTofu state, encrypted, and copy both to Backblaze B2 once that is set up."
+    playbook: stage2-cluster/playbooks/snapshot.yml
+    schedule: "15 3 * * *"
+
+  - name: stage2-destroy
+    description: "Destroy the whole cluster, after a last snapshot."
+    playbook: stage2-cluster/playbooks/destroy.yml
+    ask:
+      - { name: confirm, title: "Cluster name, to confirm", description: "homelab", required: true }
+      - { name: skip_snapshot, title: "Skip the last snapshot", description: "`true` for a cluster too broken to snapshot. Leave empty otherwise." }

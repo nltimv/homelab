@@ -34,6 +34,8 @@ playbooks/verify.yml           the stage 1 exit criteria, against the real thing
 playbooks/validate.yml         the model, offline (CI runs it)
 playbooks/smoke.yml            the job Semaphore's seeded template runs
 playbooks/idrac_cert.yml       installs the dropped iDRAC certificate (Semaphore, daily)
+playbooks/stage2_secrets.yml   once: the Talos secrets bundle, encrypted into homelab-secrets
+playbooks/stage2_access.yml    copies the cluster's kubeconfig and talosconfig to the workstation
 tests/render.yml               every template rendered from network.yml and checked (CI)
 ```
 
@@ -175,7 +177,7 @@ Each piece can be run on its own: `host.yml`, `lxcs.yml`, `netcore.yml`,
   anywhere but OPNsense and the runner itself, with an SSH tunnel as the way
   in when the proxy is down. It comes with a `homelab` project whose `smoke`
   template runs `playbooks/smoke.yml`, and an `idrac-cert` template on a daily
-  schedule. Its repo branch is `semaphore_seed_repo_branch` (`main`).
+  schedule, and stage 2's jobs (`stage2-cluster/jobs.yml`). Its repo branch is `semaphore_seed_repo_branch` (`main`).
 - **Certificates come from OPNsense** (stage 0 README, *Internal HTTPS*). The
   host's is uploaded through the API after every renewal; once it covers
   `pve-vms1.nltimv.net`, `pve_host` removes Proxmox's own ACME domains so the

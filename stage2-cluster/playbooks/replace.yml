@@ -1,0 +1,86 @@
+---
+# Destroy one node and build it again (§6.7): a broken node, or a changed VM
+# size. The rest of the cluster keeps running.
+#
+#   Semaphore: homelab > stage2-replace, node = talos-w1
+
+- name: Replace a node
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars.yml]
+  vars:
+    replace_node: "{{ stage2_nodes | selectattr('hostname', 'equalto', node | default('')) | first | default({}) }}"
+    replace_others: "{{ stage2_cp | difference([replace_node.ipAddress | default('')]) }}"
+  tasks:
+    - name: It is a node of this cluster
+      ansible.builtin.assert:
+        that: replace_node.hostname is defined
+        fail_msg: "node must be one of {{ stage2_nodes | map(attribute='hostname') | join(', ') }}."
+        quiet: true
+
+    - name: Secrets and machine configs
+      ansible.builtin.import_tasks: tasks/prepare.yml
+
+    - name: Credentials
+      ansible.builtin.import_tasks: tasks/kubeconfig.yml
+      vars:
+        kubeconfig_via: "{{ replace_others[0] }}"
+
+    # Losing one more control-plane node than this would lose etcd's quorum.
+    - name: Every other control-plane node is a working etcd member
+      ansible.builtin.command:
+        argv: [talosctl, -e, "{{ item }}", -n, "{{ item }}", etcd, status]
+      environment: "{{ stage2_env }}"
+      loop: "{{ replace_others }}"
+      changed_when: false
+
+    - name: Move its workloads away
+      ansible.builtin.command:
+        argv: [kubectl, drain, "{{ replace_node.hostname }}", --ignore-daemonsets, --delete-emptydir-data, --force, --timeout=5m]
+      environment: "{{ stage2_env }}"
+      register: replace_drain
+      changed_when: replace_drain.rc == 0
+      failed_when: false        # it may be dead, which is why it is replaced
+
+    - name: A snapshot first
+      ansible.builtin.import_tasks: tasks/snapshot.yml
+
+    - name: Take a control-plane node out of etcd
+      when: replace_node.controlPlane
+      block:
+        - name: Etcd's members
+          ansible.builtin.command:
+            argv: [talosctl, -e, "{{ replace_others[0] }}", -n, "{{ replace_others[0] }}", etcd, members]
+          environment: "{{ stage2_env }}"
+          register: replace_members
+          changed_when: false
+
+        - name: Remove it
+          ansible.builtin.command:
+            argv: [talosctl, -e, "{{ replace_others[0] }}", -n, "{{ replace_others[0] }}", etcd, remove-member, "{{ replace_member }}"]
+          environment: "{{ stage2_env }}"
+          vars:
+            # NODE  ID  HOSTNAME  PEER URLS  CLIENT URLS  LEARNER
+            replace_member: >-
+              {{ (replace_members.stdout_lines | select('search', '//' ~ (replace_node.ipAddress | regex_escape) ~ ':2380') | first | default('') | split)[1] | default('') }}
+          when: replace_member != ''
+          changed_when: true
+
+    - name: Take it out of Kubernetes
+      ansible.builtin.command:
+        argv: [kubectl, delete, node, "{{ replace_node.hostname }}", --ignore-not-found]
+      environment: "{{ stage2_env }}"
+      changed_when: true
+
+    - name: A new VM
+      ansible.builtin.import_tasks: tasks/tofu.yml
+      vars:
+        tofu_apply: true
+        tofu_replace: "{{ replace_node.hostname }}"
+
+    - name: Machine configs
+      ansible.builtin.import_tasks: tasks/configure.yml
+
+    - name: It has joined
+      ansible.builtin.include_tasks: tasks/health.yml

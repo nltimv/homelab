@@ -1,0 +1,99 @@
+---
+# Snapshot etcd, encrypted to the homelab age key before it is kept, next to a
+# copy of the OpenTofu state. Off-box when homelab-secrets has the bucket.
+
+- name: snapshot | its name
+  ansible.builtin.set_fact:
+    snapshot_stamp: "{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}"
+
+- name: snapshot | take and encrypt it
+  block:
+    - name: snapshot | from the first control-plane node that can
+      ansible.builtin.shell: |
+        for ip in {{ stage2_cp | join(' ') }}; do
+          if talosctl -e "$ip" -n "$ip" etcd snapshot {{ stage2_work }}/etcd.snapshot; then exit 0; fi
+        done
+        exit 1
+      environment: "{{ stage2_env }}"
+      changed_when: true
+
+    - name: snapshot | encrypt it
+      ansible.builtin.command:
+        argv: [age, --encrypt, --identity, "{{ stage2_age_key }}",
+               --output, "{{ stage2_snapshots }}/etcd-{{ snapshot_stamp }}.snapshot.age", "{{ stage2_work }}/etcd.snapshot"]
+      changed_when: true
+  always:
+    - name: snapshot | remove the plain one
+      ansible.builtin.file:
+        path: "{{ stage2_work }}/etcd.snapshot"
+        state: absent
+
+- name: snapshot | the OpenTofu state
+  ansible.builtin.command:
+    argv: [age, --encrypt, --identity, "{{ stage2_age_key }}",
+           --output, "{{ stage2_snapshots }}/tofu-{{ snapshot_stamp }}.tfstate.age", "{{ stage2_tofu_state }}"]
+  changed_when: true
+
+- name: snapshot | list both kinds
+  ansible.builtin.find:
+    paths: "{{ stage2_snapshots }}"
+    patterns: "{{ item }}"
+  loop: ["etcd-*.snapshot.age", "tofu-*.tfstate.age"]
+  register: snapshot_files
+
+- name: snapshot | keep the newest {{ stage2_snapshots_keep }} of each here
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ (snapshot_files.results[0].files | map(attribute='path') | sort)[:-(stage2_snapshots_keep | int)]
+       + (snapshot_files.results[1].files | map(attribute='path') | sort)[:-(stage2_snapshots_keep | int)] }}
+
+- name: snapshot | is there a bucket
+  ansible.builtin.stat:
+    path: "{{ stage2_secrets }}/stage2-cluster/backup.sops.yml"
+  register: snapshot_bucket
+
+- name: snapshot | no copy leaves this machine yet
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: these snapshots are only on the runner. Add
+      stage2-cluster/backup.sops.yml to homelab-secrets (see
+      backup.example.yml there) to copy them to Backblaze B2.
+  when: not snapshot_bucket.stat.exists
+
+- name: snapshot | copy them off-box
+  when: snapshot_bucket.stat.exists
+  block:
+    - name: snapshot | the bucket
+      ansible.builtin.command:
+        argv: [sops, decrypt, --output-type, json, "{{ stage2_secrets }}/stage2-cluster/backup.sops.yml"]
+      environment: "{{ stage2_env }}"
+      register: snapshot_s3
+      changed_when: false
+      no_log: true
+
+    # curl signs S3 requests itself; the key goes in on stdin, not in the
+    # process list.
+    - name: snapshot | upload
+      ansible.builtin.command:
+        argv: [curl, --silent, --show-error, --fail, --retry, "3", --config, "-",
+               --aws-sigv4, "aws:amz:{{ s3.region }}:s3",
+               --upload-file, "{{ stage2_snapshots }}/{{ item }}",
+               "https://{{ s3.endpoint }}/{{ s3.bucket }}/{{ stage2_cluster }}/{{ item }}"]
+        stdin: 'user = "{{ s3.key_id }}:{{ s3.application_key }}"'
+      loop:
+        - "etcd-{{ snapshot_stamp }}.snapshot.age"
+        - "tofu-{{ snapshot_stamp }}.tfstate.age"
+      vars:
+        s3: "{{ snapshot_s3.stdout | from_json }}"
+      register: snapshot_upload
+      changed_when: true
+      no_log: true
+      ignore_errors: true
+
+    - name: snapshot | the upload worked
+      ansible.builtin.assert:
+        that: snapshot_upload is succeeded
+        fail_msg: "{{ snapshot_upload.results | map(attribute='stderr') | join(' ') }}"
+        quiet: true

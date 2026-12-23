@@ -1,0 +1,113 @@
+# The whole cluster, and the only place Talos node configuration is written.
+# talhelper renders it, with talsecret.sops.yaml from homelab-secrets, into one
+# machine config per node. OpenTofu reads the same node list to make the VMs,
+# so adding a node is one entry here (and its address in network.yml).
+#
+# Addresses are the `allocations` of the servers VLAN in
+# stage0-network/group_vars/all/network.yml; tools/validate.py compares them.
+clusterName: homelab
+talosVersion: "${talosVersion}"
+kubernetesVersion: "${kubernetesVersion}"
+
+# The Talos VIP: whichever control-plane node holds it answers here.
+endpoint: https://10.100.20.10:6443
+
+allowSchedulingOnControlPlanes: false
+
+# Cilium is the CNI and replaces kube-proxy. It is part of the machine config
+# (inlineManifests), so nodes become Ready without anyone installing it.
+# cilium/cilium.yaml is rendered from cilium/values.yaml: see tools/render_cilium.py.
+cniConfig:
+  name: none
+
+# Nodes boot the Image Factory's `nocloud` image, so upgrades use the matching
+# installer rather than talhelper's default, which is the bare-metal one.
+imageFactory:
+  installerURLTmpl: "{{.RegistryURL}}/nocloud-installer/{{.ID}}:{{.Version}}"
+
+patches:
+  - |-
+    cluster:
+      proxy:
+        disabled: true
+inlineManifests:
+  - name: cilium
+    contents: "@./cilium/cilium.yaml"
+    skipEnvsubst: true
+
+# Both groups: the system extension that lets Proxmox see a node's address and
+# shut it down cleanly, and the router as resolver, like every other host.
+controlPlane: &group
+  schematic:
+    customization:
+      systemExtensions:
+        officialExtensions:
+          - siderolabs/qemu-guest-agent
+  nameservers: [10.100.99.1]
+  # The disk image Proxmox imports for a new node (talhelper genurl image).
+  machineSpec:
+    mode: nocloud
+    arch: amd64
+    bootMethod: disk-image
+    imageSuffix: qcow2
+worker:
+  <<: *group
+
+nodes:
+  - hostname: talos-cp1
+    ipAddress: 10.100.20.11
+    controlPlane: true
+    installDisk: /dev/sda
+    networkInterfaces:
+      - deviceSelector: { physical: true }
+        addresses: [10.100.20.11/24]
+        routes:
+          - { network: 0.0.0.0/0, gateway: 10.100.20.2 }
+        vip: { ip: 10.100.20.10 }
+  - hostname: talos-cp2
+    ipAddress: 10.100.20.12
+    controlPlane: true
+    installDisk: /dev/sda
+    networkInterfaces:
+      - deviceSelector: { physical: true }
+        addresses: [10.100.20.12/24]
+        routes:
+          - { network: 0.0.0.0/0, gateway: 10.100.20.2 }
+        vip: { ip: 10.100.20.10 }
+  - hostname: talos-cp3
+    ipAddress: 10.100.20.13
+    controlPlane: true
+    installDisk: /dev/sda
+    networkInterfaces:
+      - deviceSelector: { physical: true }
+        addresses: [10.100.20.13/24]
+        routes:
+          - { network: 0.0.0.0/0, gateway: 10.100.20.2 }
+        vip: { ip: 10.100.20.10 }
+  - hostname: talos-w1
+    ipAddress: 10.100.20.21
+    controlPlane: false
+    installDisk: /dev/sda
+    networkInterfaces:
+      - deviceSelector: { physical: true }
+        addresses: [10.100.20.21/24]
+        routes:
+          - { network: 0.0.0.0/0, gateway: 10.100.20.2 }
+  - hostname: talos-w2
+    ipAddress: 10.100.20.22
+    controlPlane: false
+    installDisk: /dev/sda
+    networkInterfaces:
+      - deviceSelector: { physical: true }
+        addresses: [10.100.20.22/24]
+        routes:
+          - { network: 0.0.0.0/0, gateway: 10.100.20.2 }
+  - hostname: talos-w3
+    ipAddress: 10.100.20.23
+    controlPlane: false
+    installDisk: /dev/sda
+    networkInterfaces:
+      - deviceSelector: { physical: true }
+        addresses: [10.100.20.23/24]
+        routes:
+          - { network: 0.0.0.0/0, gateway: 10.100.20.2 }

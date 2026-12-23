@@ -1,0 +1,48 @@
+# Stage 2: the Talos cluster. The jobs themselves run on the runner, from
+# Semaphore; these are the workstation's side of it. Run from the repo root as
+# `task stage2:<name>`, or from this directory as `task <name>`.
+version: "3"
+
+tasks:
+  # --- offline -------------------------------------------------------------
+
+  tools:
+    desc: Install the runner's pinned toolchain here too (Linux amd64). DIR=~/.local/bin
+    cmds:
+      - tools/install_toolchain.py {{.DIR | default "~/.local/bin"}}
+
+  validate:
+    desc: Check talconfig.yaml and talenv.yaml against network.yml and the toolchain (offline)
+    cmds:
+      - tools/validate.py
+
+  render:
+    desc: Render cilium/cilium.yaml and Flux's manifests again (needs helm, flux and internet)
+    cmds:
+      - tools/render_cilium.py
+      - flux install --export > ../stage3-platform/clusters/homelab/flux-system/gotk-components.yaml
+
+  test:
+    desc: What CI runs - validate, render every node, tofu test, and the jobs against a pretend estate
+    cmds:
+      - tools/validate.py
+      - tests/render.sh
+      - tofu -chdir=tofu fmt -check
+      - tofu -chdir=tofu init -input=false -backend=false
+      - tofu -chdir=tofu validate
+      - tofu -chdir=tofu test
+      - tests/run.sh
+
+  # --- against the runner ----------------------------------------------------
+
+  secrets:
+    desc: Once per cluster, ever - make the Talos secrets bundle in homelab-secrets, encrypted
+    dir: ../stage1-bootstrap
+    cmds:
+      - ansible-playbook playbooks/stage2_secrets.yml {{.CLI_ARGS}}
+
+  access:
+    desc: Copy the cluster's kubeconfig and talosconfig here, into clusterconfig/ (admin credentials)
+    dir: ../stage1-bootstrap
+    cmds:
+      - ansible-playbook playbooks/stage2_access.yml {{.CLI_ARGS}}

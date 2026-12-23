@@ -145,3 +145,58 @@
         (semaphore_schedules.json | default([]) or [])
         | selectattr('template_id', 'equalto', semaphore_idrac_template_id | int) | list | length == 0
       changed_when: true
+
+- name: semaphore | stage 2's templates
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/project/{{ semaphore_pid }}/templates"
+    method: POST
+    headers: { Cookie: "{{ semaphore_cookie }}" }
+    body_format: json
+    body:
+      project_id: "{{ semaphore_pid | int }}"
+      name: "{{ item.name }}"
+      description: "{{ item.description }}"
+      app: ansible
+      playbook: "{{ item.playbook }}"
+      repository_id: "{{ (semaphore_ids.results[0].json | selectattr('name', 'equalto', 'homelab') | first).id }}"
+      inventory_id: "{{ (semaphore_ids.results[1].json | selectattr('name', 'equalto', 'runner') | first).id }}"
+      environment_id: "{{ (semaphore_ids.results[2].json | selectattr('name', 'equalto', 'empty') | first).id }}"
+      survey_vars: "{{ item.ask | default([]) }}"
+    status_code: 201
+  loop: "{{ semaphore_seed_stage2_jobs }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: semaphore_have_by_kind['templates'] | selectattr('name', 'equalto', item.name) | list | length == 0
+  changed_when: true
+
+- name: semaphore | templates and schedules as they are now
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/project/{{ semaphore_pid }}/{{ item }}"
+    headers: { Cookie: "{{ semaphore_cookie }}" }
+  loop: [templates, schedules]
+  register: semaphore_now
+
+- name: semaphore | stage 2's schedules
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/project/{{ semaphore_pid }}/schedules"
+    method: POST
+    headers: { Cookie: "{{ semaphore_cookie }}" }
+    body_format: json
+    body:
+      project_id: "{{ semaphore_pid | int }}"
+      template_id: "{{ template_id | int }}"
+      name: "{{ item.name }} scheduled"
+      cron_format: "{{ item.schedule }}"
+      # Off until there is a cluster: turn them on in the UI after the first
+      # stage2-cluster run.
+      active: false
+    status_code: [200, 201]
+  loop: "{{ semaphore_seed_stage2_jobs | selectattr('schedule', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }} {{ item.schedule }}"
+  vars:
+    template_id: "{{ (semaphore_now.results[0].json | selectattr('name', 'equalto', item.name) | first).id }}"
+  when: >-
+    (semaphore_now.results[1].json | default([], true))
+    | selectattr('template_id', 'equalto', template_id | int) | list | length == 0
+  changed_when: true

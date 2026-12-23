@@ -1,0 +1,56 @@
+---
+# Put Flux in the cluster and hand it stage3-platform/. The same result as
+# `flux bootstrap`, but from manifests already in this repo, so nothing here
+# needs write access to GitHub and a rebuilt cluster gets the same Flux.
+# Once Flux runs it reconciles itself from the repo; only its two Secrets,
+# which cannot come from Git, are kept up to date here.
+
+- name: flux | is it reconciling already
+  ansible.builtin.command:
+    argv: [kubectl, -n, flux-system, get, kustomizations.kustomize.toolkit.fluxcd.io, flux-system, -o, name]
+  environment: "{{ stage2_env }}"
+  register: flux_present
+  changed_when: false
+  failed_when: false
+
+- name: flux | install the controllers
+  ansible.builtin.shell: |
+    set -e
+    kubectl apply --server-side --force-conflicts -f {{ stage2_flux }}/gotk-components.yaml
+    kubectl wait --for=condition=Established --timeout=2m crd -l app.kubernetes.io/part-of=flux
+    kubectl -n flux-system wait --for=condition=Available --timeout=10m deployment -l app.kubernetes.io/part-of=flux
+  environment: "{{ stage2_env }}"
+  when: flux_present.rc != 0
+  changed_when: true
+
+# The age key decrypts homelab-secrets inside the cluster; the deploy key
+# reads it. Both are the runner's own.
+- name: flux | its Secrets
+  ansible.builtin.shell: |
+    set -eo pipefail
+    apply() { kubectl apply --server-side --force-conflicts --field-manager=stage2 -f -; }
+    kubectl -n flux-system create secret generic sops-age \
+      --from-file=age.agekey={{ stage2_age_key }} --dry-run=client -o yaml | apply
+    kubectl -n flux-system create secret generic homelab-secrets-deploy-key \
+      --from-file=identity={{ stage2_deploy_key }} \
+      --from-file=identity.pub={{ stage2_deploy_key }}.pub \
+      --from-file=known_hosts={{ stage2_home }}/.ssh/known_hosts --dry-run=client -o yaml | apply
+  args:
+    executable: /bin/bash
+  environment: "{{ stage2_env }}"
+  changed_when: false
+  no_log: true
+
+- name: flux | point it at this repo
+  ansible.builtin.command:
+    argv: [kubectl, apply, --server-side, --force-conflicts, -f, "{{ stage2_flux }}/gotk-sync.yaml"]
+  environment: "{{ stage2_env }}"
+  when: flux_present.rc != 0
+  changed_when: true
+
+- name: flux | the first reconciliation succeeds
+  ansible.builtin.command:
+    argv: [kubectl, -n, flux-system, wait, --for=condition=Ready, --timeout=10m,
+           kustomizations.kustomize.toolkit.fluxcd.io/flux-system]
+  environment: "{{ stage2_env }}"
+  changed_when: false

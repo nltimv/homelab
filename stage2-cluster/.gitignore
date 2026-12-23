@@ -1,0 +1,9 @@
+# Rendered machine configs, talosconfig and kubeconfig: they hold the cluster's
+# private keys and are reproducible from talconfig.yaml plus talsecret.sops.yaml.
+clusterconfig/
+
+# OpenTofu's working files. The state lives on the runner, never here.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan

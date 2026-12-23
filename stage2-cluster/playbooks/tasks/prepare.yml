@@ -1,0 +1,67 @@
+---
+# What every job starts with: the secrets, and the rendered machine configs.
+# Rendering is pure: the same two inputs give the same configs.
+
+- name: prepare | its directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop: ["{{ stage2_work }}", "{{ stage2_config }}", "{{ stage2_snapshots }}"]
+
+- name: prepare | homelab-secrets
+  ansible.builtin.git:
+    repo: "{{ stage2_secrets_repo }}"
+    dest: "{{ stage2_secrets }}"
+    version: "{{ stage2_secrets_branch }}"
+    force: true
+
+- name: prepare | the Talos secrets bundle is there
+  ansible.builtin.stat:
+    path: "{{ stage2_talsecret }}"
+  register: prepare_talsecret
+
+- name: prepare | stop without it
+  ansible.builtin.assert:
+    that: prepare_talsecret.stat.exists
+    fail_msg: >-
+      homelab-secrets has no stage2-cluster/talsecret.sops.yaml on
+      {{ stage2_secrets_branch }}. Make it once from the workstation with
+      `task stage2:secrets`, commit it there and push.
+    quiet: true
+
+- name: prepare | render the machine configs
+  ansible.builtin.command:
+    argv: [talhelper, genconfig, --no-gitignore, --config-file, talconfig.yaml, --env-file, talenv.yaml,
+           --secret-file, "{{ stage2_talsecret }}", --out-dir, "{{ stage2_config }}"]
+    chdir: "{{ stage2_dir }}"
+  environment: "{{ stage2_env }}"
+  changed_when: false
+
+# talhelper registers the schematic with the Image Factory on the way, which
+# is what makes both URLs work.
+- name: prepare | the image a new node starts from, and the installer upgrades use
+  ansible.builtin.command:
+    argv: [talhelper, genurl, "{{ item }}", --config-file, talconfig.yaml, --env-file, talenv.yaml,
+           --node, "{{ stage2_nodes[0].hostname }}"]
+    chdir: "{{ stage2_dir }}"
+  loop: [image, installer]
+  register: prepare_urls
+  changed_when: false
+
+- name: prepare | keep them
+  ansible.builtin.set_fact:
+    stage2_image_url: "{{ prepare_urls.results[0].stdout_lines | last | trim }}"
+    stage2_installer: "{{ prepare_urls.results[1].stdout_lines | last | trim }}"
+
+- name: prepare | they look right
+  ansible.builtin.assert:
+    that:
+      - stage2_image_url is match('^https://.+/[0-9a-f]{64}/' ~ (stage2_versions.talosVersion | regex_escape) ~ '/nocloud-amd64[.]qcow2$')
+      - stage2_installer is match('^.+/nocloud-installer/[0-9a-f]{64}:' ~ (stage2_versions.talosVersion | regex_escape) ~ '$')
+    fail_msg: "Unexpected image URLs from talhelper: {{ stage2_image_url }} and {{ stage2_installer }}"
+    quiet: true
+
+- name: prepare | the schematic
+  ansible.builtin.set_fact:
+    stage2_schematic: "{{ stage2_installer | regex_search('[0-9a-f]{64}') }}"

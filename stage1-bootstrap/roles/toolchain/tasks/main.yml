@@ -2,7 +2,7 @@
 # python3-packaging: the pip module imports it on the target to compare versions.
 - name: toolchain | packages
   ansible.builtin.apt:
-    name: [git, python3-venv, python3-packaging, tar, gzip, unzip, openssh-client, jq]
+    name: [git, python3-venv, python3-packaging, tar, gzip, unzip, openssh-client, openssl, curl, jq]
     state: present
 
 - name: toolchain | download area

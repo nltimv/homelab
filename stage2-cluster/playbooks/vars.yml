@@ -1,0 +1,54 @@
+---
+# Shared by every stage 2 job. The jobs run on the runner as Semaphore's user,
+# from Semaphore's own clone of this repo; what outlives a job is under
+# /var/lib/homelab, which stage 1 creates for that user.
+stage2_dir: "{{ playbook_dir | dirname }}"
+stage2_base: /var/lib/homelab
+stage2_work: "{{ stage2_base }}/stage2"
+
+# homelab-secrets, read with the runner's read-only deploy key (~/.ssh/config).
+stage2_secrets_repo: git@github.com:nltimv/homelab-secrets.git
+stage2_secrets_branch: main
+stage2_secrets: "{{ stage2_work }}/homelab-secrets"
+stage2_talsecret: "{{ stage2_secrets }}/stage2-cluster/talsecret.sops.yaml"
+
+# Rendered machine configs, talosconfig and kubeconfig. Rewritten by every job.
+stage2_config: "{{ stage2_work }}/clusterconfig"
+stage2_talosconfig: "{{ stage2_config }}/talosconfig"
+stage2_kubeconfig: "{{ stage2_config }}/kubeconfig"
+
+stage2_home: /var/lib/semaphore
+stage2_age_key: "{{ stage2_home }}/.config/sops/age/keys.txt"
+stage2_deploy_key: "{{ stage2_home }}/.ssh/homelab-secrets"
+
+stage2_tofu_state: "{{ stage2_base }}/tofu-state/stage2.tfstate"
+stage2_snapshots: "{{ stage2_base }}/etcd-snapshots"
+stage2_snapshots_keep: 14
+
+# Semaphore passes jobs little more than PATH, so say where everything is.
+stage2_env:
+  TALOSCONFIG: "{{ stage2_talosconfig }}"
+  KUBECONFIG: "{{ stage2_kubeconfig }}"
+  SOPS_AGE_KEY_FILE: "{{ stage2_age_key }}"
+
+# The cluster, from the files that define it.
+stage2_talconfig: "{{ lookup('ansible.builtin.file', stage2_dir ~ '/talconfig.yaml') | from_yaml }}"
+stage2_versions: "{{ lookup('ansible.builtin.file', stage2_dir ~ '/talenv.yaml') | from_yaml }}"
+stage2_network: "{{ lookup('ansible.builtin.file', stage2_dir ~ '/../stage0-network/group_vars/all/network.yml') | from_yaml }}"
+stage2_cluster: "{{ stage2_talconfig.clusterName }}"
+stage2_nodes: "{{ stage2_talconfig.nodes }}"
+stage2_cp: "{{ stage2_nodes | selectattr('controlPlane') | map(attribute='ipAddress') | list }}"
+stage2_workers: "{{ stage2_nodes | rejectattr('controlPlane') | map(attribute='ipAddress') | list }}"
+
+# Proxmox by the name its certificate is for (network.yml `https`).
+stage2_pve: "{{ stage2_network.https.services | selectattr('deploy', 'defined') | selectattr('deploy', 'equalto', 'proxmox') | first }}"
+stage2_pve_url: "https://{{ stage2_pve.name }}.{{ stage2_network.site.domain }}:{{ stage2_pve.port }}"
+
+# How long to wait for a node to boot, and for the cluster to be healthy.
+stage2_boot_retries: 60
+stage2_retry_delay: 10           # seconds
+stage2_health_timeout: 20m
+# How long a node gets to start the reboot a new config asked for, in seconds.
+stage2_reboot_grace: 20
+
+stage2_flux: "{{ stage2_dir }}/../stage3-platform/clusters/homelab/flux-system"

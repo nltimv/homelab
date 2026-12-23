@@ -12,3 +12,7 @@ pve_ssd_storage: ssdpool
 # storage that backs the proxmox-hdd StorageClass.
 pve_hdd_pool: hddpool
 pve_hdd_storage: hddpool
+
+# The storage that holds ISOs, container templates and the Talos disk images
+# stage 2 imports (content type `import`): the boot NVMe.
+pve_image_storage: local

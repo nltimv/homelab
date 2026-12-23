@@ -1,0 +1,37 @@
+---
+# Build the cluster, or bring it in line with what is in Git (§6.2):
+#   VMs -> machine configs -> etcd -> healthy -> Flux
+# Every step looks first, so on a finished cluster this changes nothing.
+#
+#   Semaphore: homelab > stage2-cluster > Run
+#   restore_from=latest       on an empty cluster: start etcd from a snapshot
+#   confirm=delete-vm         allow a plan that deletes a VM (a removed node)
+
+- name: Cluster
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: Secrets and machine configs
+      ansible.builtin.import_tasks: tasks/prepare.yml
+
+    - name: The VMs
+      ansible.builtin.import_tasks: tasks/tofu.yml
+      vars:
+        tofu_apply: true
+
+    - name: Machine configs
+      ansible.builtin.import_tasks: tasks/configure.yml
+
+    - name: Etcd
+      ansible.builtin.import_tasks: tasks/bootstrap.yml
+
+    - name: Credentials
+      ansible.builtin.import_tasks: tasks/kubeconfig.yml
+
+    - name: Health
+      ansible.builtin.import_tasks: tasks/health.yml
+
+    - name: Flux
+      ansible.builtin.import_tasks: tasks/flux.yml
