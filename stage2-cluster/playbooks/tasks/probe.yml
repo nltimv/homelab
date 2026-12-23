@@ -4,8 +4,12 @@
 #
 #   probe_retries   how often to try a node that answers neither way
 
+# curl first asks whether anything listens on Talos's port (7 and 28: nothing
+# does), because talosctl keeps trying for as long as it is allowed to.
 - name: probe | each node
   ansible.builtin.shell: |
+    curl --silent --insecure --noproxy '*' --connect-timeout 3 --max-time 10 --output /dev/null https://{{ item }}:50000
+    case $? in 7|28) echo none; exit;; esac
     if timeout 20 talosctl -e {{ item }} -n {{ item }} version >/dev/null 2>&1; then echo configured
     elif timeout 20 talosctl -n {{ item }} version --insecure >/dev/null 2>&1; then echo maintenance
     else echo none; fi

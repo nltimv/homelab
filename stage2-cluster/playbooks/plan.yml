@@ -18,7 +18,7 @@
     - name: Which nodes are up
       ansible.builtin.import_tasks: tasks/probe.yml
       vars:
-        probe_retries: 1
+        probe_retries: 0      # it only reports, and before the first build none exist
 
     - name: Compare each running node with its rendered config
       ansible.builtin.command:
