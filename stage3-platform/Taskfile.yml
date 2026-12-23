@@ -1,0 +1,30 @@
+# Stage 3: what Flux runs on the cluster. Flux does the deploying, from `main`;
+# these are the workstation's side of it. Run from the repo root as
+# `task stage3:<name>`, or from this directory as `task <name>`.
+version: "3"
+
+tasks:
+  # --- offline -------------------------------------------------------------
+
+  validate:
+    desc: Check the manifests against network.yml, storage.yml and each other (offline)
+    cmds:
+      - tools/validate.py
+
+  test:
+    desc: What CI runs - validate, and apply everything to a throwaway API server (needs helm, kubectl and internet)
+    cmds:
+      - tools/validate.py
+      - tests/apply.py
+
+  secrets:
+    desc: Make the encrypted Secrets stage 3 needs in homelab-secrets. `-- --rotate <name>` replaces one
+    cmds:
+      - tools/make_secrets.py {{.CLI_ARGS}}
+
+  # --- against the cluster ---------------------------------------------------
+
+  verify:
+    desc: Check the running platform, including test volumes. `-- --public` also goes through Cloudflare
+    cmds:
+      - tools/verify.py {{.CLI_ARGS}}

@@ -18,6 +18,9 @@ includes:
   stage2:
     taskfile: ./stage2-cluster
     dir: ./stage2-cluster
+  stage3:
+    taskfile: ./stage3-platform
+    dir: ./stage3-platform
 
 tasks:
   default:
@@ -38,3 +41,4 @@ tasks:
       - task: stage0:test
       - task: stage1:test
       - task: stage2:test
+      - task: stage3:test

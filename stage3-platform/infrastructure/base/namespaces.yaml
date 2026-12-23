@@ -1,0 +1,25 @@
+# Talos holds every namespace to the `baseline` Pod Security level unless its
+# labels say otherwise.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: external-dns
+---
+# The two Gateways and their certificates.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gateways
+---
+# The node plugin mounts disks on the host.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: csi-proxmox
+  labels:
+    pod-security.kubernetes.io/enforce: privileged

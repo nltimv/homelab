@@ -19,7 +19,7 @@ Two rules, both load-bearing:
 group_vars/all/network.yml     the ONLY place VLANs, subnets and policy are written
 inventory.yml                  two devices, both addressed from network.yml
 roles/comware/                 renders the full switch config, scp + configuration replace
-roles/opnsense/                REST API: route, outbound NAT, filter rules, Unbound, Kea, WireGuard,
+roles/opnsense/                REST API: route, NAT and port forwards, filter rules, Unbound, Kea, WireGuard,
                                ACME certificates and HAProxy for internal HTTPS
 playbooks/validate.yml         model self-consistency, no device contact
 playbooks/render.yml           render the switch config into build/, no device contact
@@ -94,6 +94,11 @@ Its client config: `Address = <address>/32`, the router's public key,
 `Endpoint = ddns.nltimv.com:51820`, and `AllowedIPs = 10.100.0.0/16` for
 split tunnel. A peer dropped from the list is not deleted; remove it in the
 UI.
+
+Public apps are managed through `public_ingress` in `network.yml`: the router
+forwards those ports on the WAN address to a Gateway of the cluster, and only
+from the addresses Cloudflare publishes as its own. A port dropped from the list
+is not closed; delete its forward in the UI, under *Firewall > NAT*.
 
 `vault_comware_ssh_user` is the switch account the playbooks log in as
 (`npa_homelab`, a key-only service account in `comware_users`), and
@@ -279,3 +284,4 @@ These are the assumptions this code makes about hardware it cannot ask:
 | 6 | `scp -O` (legacy protocol) works against the switch | Copying the config to `flash:` |
 | 7 | Filter rules accept `(self)` as a destination, and Virtual IPs accept `lo0` | `router_access`, HAProxy's address (`opnsense_self_network`, `opnsense_proxy_vip_interface`) |
 | 8 | The ACME API paths `settings/get` and `certificates/sign/<uuid>` are current | First issuance in `tasks/acme_objects.yml` |
+| 9 | `oxlorg.opnsense.nat_destination` makes a port forward with its own pass rule, and a URL table alias loads `cloudflare.com/ips-v4` | `public_ingress`: public apps |

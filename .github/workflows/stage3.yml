@@ -1,0 +1,39 @@
+name: stage3-platform
+
+# Stage 3 repeats addresses from network.yml and storage names from
+# storage.yml, so a change to either re-checks it.
+on:
+  push:
+    paths: &paths
+      - "stage3-platform/**"
+      - "stage0-network/group_vars/all/network.yml"
+      - "stage1-bootstrap/group_vars/all/storage.yml"
+      - "stage2-cluster/talenv.yaml"
+      - ".github/workflows/stage3.yml"
+  pull_request:
+    paths: *paths
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: stage3-platform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: The runner's pinned toolchain (kubectl; helm is on the image)
+        run: |
+          pip install pyyaml
+          ../stage2-cluster/tools/install_toolchain.py "$HOME/bin"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: The manifests agree with network.yml, storage.yml and each other
+        run: tools/validate.py
+
+      - name: Kubernetes accepts everything Flux would apply
+        run: tests/apply.py

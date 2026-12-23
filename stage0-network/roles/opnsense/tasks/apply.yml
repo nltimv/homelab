@@ -11,6 +11,10 @@
   ansible.builtin.import_tasks: nat.yml
   when: opnsense_manage_nat | bool
 
+- name: opnsense | port forwards for public apps
+  ansible.builtin.import_tasks: public_ingress.yml
+  when: opnsense_manage_public_ingress | bool
+
 - name: opnsense | filter rules
   ansible.builtin.import_tasks: rules.yml
   when: opnsense_manage_rules | bool

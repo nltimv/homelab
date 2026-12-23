@@ -49,6 +49,11 @@
     target: nat_source
   when: not opnsense_verify_mode | bool
 
+- name: opnsense reload nat_destination
+  oxlorg.opnsense.reload:
+    target: nat_destination
+  when: not opnsense_verify_mode | bool
+
 - name: opnsense reload rule
   oxlorg.opnsense.reload:
     target: rule

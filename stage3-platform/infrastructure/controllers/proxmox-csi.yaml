@@ -1,0 +1,53 @@
+# Volumes as disks on the Proxmox host, attached to the node that runs the pod.
+# It finds a node's VM by its UUID, and which storage it can reach by the
+# topology labels stage 2 puts on the nodes. The API token is in the Secret
+# proxmox-csi-plugin.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: proxmox-csi
+  namespace: csi-proxmox
+spec:
+  type: oci
+  interval: 24h
+  url: oci://ghcr.io/sergelogvinov/charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: proxmox-csi-plugin
+  namespace: csi-proxmox
+spec:
+  interval: 1h
+  timeout: 10m
+  chart:
+    spec:
+      chart: proxmox-csi-plugin
+      version: 0.5.17
+      sourceRef:
+        kind: HelmRepository
+        name: proxmox-csi
+  install:
+    strategy:
+      name: RetryOnFailure
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+  values:
+    existingConfigSecret: proxmox-csi-plugin
+    # `storage` is the Proxmox storage ID (stage 1, group_vars/all/storage.yml).
+    # Both are ZFS, so volumes are thin and a deleted PVC deletes its disk.
+    storageClass:
+      - name: proxmox-ssd
+        storage: ssdpool
+        fstype: ext4
+        reclaimPolicy: Delete
+        ssd: true
+        annotations:
+          storageclass.kubernetes.io/is-default-class: "true"
+      - name: proxmox-hdd
+        storage: hddpool
+        fstype: ext4
+        reclaimPolicy: Delete
+        extraParameters:
+          discard: "on"

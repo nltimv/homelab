@@ -1,6 +1,6 @@
 ---
 # Build the cluster, or bring it in line with what is in Git (§6.2):
-#   VMs -> machine configs -> etcd -> healthy -> Flux
+#   VMs -> machine configs -> etcd -> healthy -> topology labels -> Flux
 # Every step looks first, so on a finished cluster this changes nothing.
 #
 #   Semaphore: homelab > stage2-cluster > Run
@@ -32,6 +32,9 @@
 
     - name: Health
       ansible.builtin.import_tasks: tasks/health.yml
+
+    - name: Topology
+      ansible.builtin.import_tasks: tasks/topology.yml
 
     - name: Flux
       ansible.builtin.import_tasks: tasks/flux.yml

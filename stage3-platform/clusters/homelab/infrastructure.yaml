@@ -1,0 +1,147 @@
+# What runs under every app, in the order it has to come up. Each step waits
+# until everything in the one before it is healthy.
+#
+#   base         namespaces
+#   crds         Gateway API and origin-ca-issuer, from their own repos at a tag
+#   secrets      the Secrets for this layer, from homelab-secrets
+#   controllers  Cilium, cert-manager, origin-ca-issuer, external-dns, Proxmox CSI
+#   configs      what those act on: address pools, issuers, certificates, Gateways
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infrastructure-base
+  namespace: flux-system
+spec:
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./stage3-platform/infrastructure/base
+  # Deleting a namespace deletes everything in it: never as a side effect.
+  prune: false
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: gateway-api
+  namespace: flux-system
+spec:
+  interval: 24h
+  url: https://github.com/kubernetes-sigs/gateway-api.git
+  ref:
+    # The line the Cilium release is built against (gateway-api in its go.mod).
+    tag: v1.6.3
+  ignore: |
+    /*
+    !/config/crd
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: origin-ca-issuer
+  namespace: flux-system
+spec:
+  interval: 24h
+  url: https://github.com/cloudflare/origin-ca-issuer.git
+  ref:
+    # The chart does not carry the CRDs. This is its appVersion.
+    tag: v0.15.2
+  ignore: |
+    /*
+    !/deploy/crds
+---
+# Removing a CRD removes every object of its kind, so neither of these prunes.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: gateway-api-crds
+  namespace: flux-system
+spec:
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./config/crd
+  prune: false
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: gateway-api
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: origin-ca-issuer-crds
+  namespace: flux-system
+spec:
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./deploy/crds
+  prune: false
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: origin-ca-issuer
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infrastructure-secrets
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-base
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./stage3-platform/infrastructure
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: homelab-secrets
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infrastructure-controllers
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: gateway-api-crds
+    - name: origin-ca-issuer-crds
+    - name: infrastructure-secrets
+  interval: 1h
+  retryInterval: 2m
+  timeout: 20m
+  path: ./stage3-platform/infrastructure/controllers
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infrastructure-configs
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-controllers
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./stage3-platform/infrastructure/configs
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

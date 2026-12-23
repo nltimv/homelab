@@ -7,6 +7,7 @@ on:
     paths: &paths
       - "stage2-cluster/**"
       - "stage3-platform/clusters/homelab/flux-system/**"
+      - "stage3-platform/infrastructure/controllers/cilium.yaml"
       - "stage0-network/group_vars/all/network.yml"
       - "stage1-bootstrap/group_vars/all/storage.yml"
       - "stage1-bootstrap/roles/toolchain/defaults/main.yml"

@@ -1,0 +1,40 @@
+# The servers VLAN's `lb_pool` in network.yml, split so that no other service
+# can take a Gateway's address. tools/validate.py compares them.
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: gateways
+spec:
+  blocks:
+    - start: 10.100.20.200
+      stop: 10.100.20.201
+  serviceSelector:
+    matchLabels:
+      io.kubernetes.service.namespace: gateways
+---
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: services
+spec:
+  blocks:
+    - start: 10.100.20.202
+      stop: 10.100.20.250
+  serviceSelector:
+    matchExpressions:
+      - key: io.kubernetes.service.namespace
+        operator: NotIn
+        values: [gateways]
+---
+# One worker at a time answers ARP for an address; another takes over when it
+# goes away.
+apiVersion: cilium.io/v2alpha1
+kind: CiliumL2AnnouncementPolicy
+metadata:
+  name: workers
+spec:
+  loadBalancerIPs: true
+  nodeSelector:
+    matchExpressions:
+      - key: node-role.kubernetes.io/control-plane
+        operator: DoesNotExist
