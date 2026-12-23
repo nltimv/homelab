@@ -44,7 +44,7 @@ class Jobs(unittest.TestCase):
 
         tools = self.dir / "bin"
         tools.mkdir()
-        for name in ("tofu", "talosctl", "kubectl"):
+        for name in ("tofu", "talosctl", "kubectl", "curl"):
             (tools / name).symlink_to(self.stage2 / "tests" / "fake_tool.py")
         # The real talhelper, without registering the schematic at the factory.
         (tools / "talhelper").write_text(

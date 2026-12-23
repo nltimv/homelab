@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stands in for tofu, talosctl and kubectl in test_jobs.py.
+"""Stands in for tofu, talosctl, kubectl and curl in test_jobs.py.
 
 Installed under each of those names, it keeps a small model of the estate in
 $FAKE_ESTATE (JSON) and logs every call that changes something, so the tests
@@ -208,6 +208,12 @@ def kubectl(args):
         die(f"fake kubectl: {args}")
 
 
+def curl(args):
+    """Does anything listen on a node's Talos port? (tasks/probe.yml)"""
+    ip = re.fullmatch(r"https://([0-9.]+):50000", args[-1]).group(1)
+    done(56 if any(n["ip"] == ip for n in nodes.values()) else 28)
+
+
 tool = pathlib.Path(sys.argv[0]).name
-{"tofu": tofu, "talosctl": talosctl, "kubectl": kubectl}[tool](sys.argv[1:])
+{"curl": curl, "tofu": tofu, "talosctl": talosctl, "kubectl": kubectl}[tool](sys.argv[1:])
 done()
