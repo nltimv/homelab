@@ -63,10 +63,8 @@ data:
   cilium-endpoint-gc-interval: 5m0s
   nodes-gc-interval: 5m0s
   debug: 'false'
-  debug-verbose: ''
   metrics-sampling-interval: 5m
   enable-policy: default
-  policy-cidr-match-mode: ''
   operator-prometheus-serve-addr: :9963
   enable-metrics: 'true'
   enable-envoy-config: 'true'
@@ -133,7 +131,6 @@ data:
   enable-no-service-endpoints-routable: 'true'
   bpf-lb-sock: 'false'
   bpf-lb-sock-hostns-only: 'true'
-  nodeport-addresses: ''
   enable-health-check-nodeport: 'true'
   enable-dynamic-source-lookup-nodeport: 'false'
   enable-health-check-loadbalancer-ip: 'false'
@@ -1059,7 +1056,7 @@ spec:
   template:
     metadata:
       annotations:
-        cilium.io/cilium-configmap-checksum: 547261d5bdef1a070dd13e899c561e9d7c5d694e687cc1271652a3c705ea54be
+        cilium.io/cilium-configmap-checksum: 047e564c0b8159f224e12117fea2bd632de2dce8f251eba8e793cc2763089376
         kubectl.kubernetes.io/default-container: cilium-agent
       labels:
         k8s-app: cilium
@@ -1220,7 +1217,6 @@ spec:
         command:
         - cilium-dbg
         - build-config
-        - --k8s-api-server-urls=
         env:
         - name: K8S_NODE_NAME
           valueFrom:
@@ -1669,7 +1665,7 @@ spec:
   template:
     metadata:
       annotations:
-        cilium.io/cilium-configmap-checksum: 547261d5bdef1a070dd13e899c561e9d7c5d694e687cc1271652a3c705ea54be
+        cilium.io/cilium-configmap-checksum: 047e564c0b8159f224e12117fea2bd632de2dce8f251eba8e793cc2763089376
         prometheus.io/port: '9963'
         prometheus.io/scrape: 'true'
       labels:

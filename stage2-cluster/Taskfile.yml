@@ -17,7 +17,7 @@ tasks:
       - tools/validate.py
 
   render:
-    desc: Render cilium/cilium.yaml and Flux's manifests again (needs helm, flux and internet)
+    desc: Render cilium/cilium.yaml and Flux's manifests again (needs helm 4, flux and internet)
     cmds:
       - tools/render_cilium.py
       - flux install --export > ../stage3-platform/clusters/homelab/flux-system/gotk-components.yaml
