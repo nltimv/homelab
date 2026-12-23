@@ -1,9 +1,11 @@
 ---
-# Debian 13 containers may run sshd socket-activated (ssh.socket), with
-# ssh.service itself inactive: a plain reload then fails, and a
-# socket-activated sshd reads the config on every connection anyway.
-# try-reload-or-restart reloads only a running ssh.service and is a no-op
-# otherwise.
+# Debian 13 runs sshd behind ssh.socket: systemd holds port 22 and starts
+# ssh.service on the first connection, handing it the socket. A reload
+# (SIGHUP) makes sshd re-exec and bind port 22 itself, which fails while the
+# socket holds it, and ssh.service dies. So restart instead: systemd hands
+# the socket to the new sshd, open sessions survive (KillMode=process), and
+# when ssh.service is not running there is nothing to do, since the next
+# connection starts it with the new config.
 - name: reload sshd
-  ansible.builtin.command: systemctl try-reload-or-restart ssh.service
+  ansible.builtin.command: systemctl try-restart ssh.service
   changed_when: true

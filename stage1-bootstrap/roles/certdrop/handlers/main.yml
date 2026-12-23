@@ -1,6 +1,6 @@
 ---
-# As in lxc_base: reloads a running ssh.service, and is a no-op for a
-# socket-activated sshd, which reads the config on every connection.
+# As in lxc_base: restarts a running ssh.service (a reload breaks it behind
+# ssh.socket), and is a no-op when it is not running.
 - name: reload sshd
-  ansible.builtin.command: systemctl try-reload-or-restart ssh.service
+  ansible.builtin.command: systemctl try-restart ssh.service
   changed_when: true
