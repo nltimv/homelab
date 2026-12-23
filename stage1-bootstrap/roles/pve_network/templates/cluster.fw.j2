@@ -21,3 +21,6 @@ IN ACCEPT -source +management -p tcp -dport {{ pve_exporter_port | default(9221)
 {% for r in pve_fw_policy_rules %}
 IN ACCEPT -source {{ r.source }} -p {{ r.proto }} -dport {{ r.port }} -log nolog # {{ r.comment }}
 {% endfor %}
+{% if pve_fw_cert_upload %}
+IN ACCEPT -source {{ infra_hosts.opnsense.ip }} -p tcp -dport 8006 -log nolog # OPNsense certificate upload
+{% endif %}

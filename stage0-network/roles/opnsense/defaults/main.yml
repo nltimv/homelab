@@ -44,6 +44,11 @@ opnsense_manage_dhcp: true           # Kea subnets, matched by relay giaddr
 opnsense_manage_ddns: "{{ vault_opnsense_cloudflare_ddns_token is defined }}"
 # On as soon as the vault holds the router's WireGuard key.
 opnsense_manage_wireguard: "{{ vault_opnsense_wireguard_private_key is defined }}"
+# What untrusted VLANs may reach on the router itself (router_access).
+opnsense_manage_router_access: "{{ router_access | default([]) | length > 0 }}"
+# Internal HTTPS (network.yml `https`): ACME certificates, HAProxy and the
+# Unbound names. On as soon as the vault holds the Cloudflare ACME token.
+opnsense_manage_https: "{{ https is defined and vault_opnsense_cloudflare_acme_token is defined }}"
 
 # Everything this role creates is tagged with this string in its description,
 # so that objects belonging to the repo are obvious in the UI and can be told
@@ -90,6 +95,71 @@ opnsense_fail_on_drift: true
 # room above for anything added by hand.
 opnsense_rule_sequence_base: 1000
 
+# OPNsense's name for "This Firewall": every address the router owns, the
+# HAProxy address included.
+opnsense_self_network: "(self)"
+
+# ---------------------------------------------------------------------------
+# Internal HTTPS (network.yml `https`). OPNsense's ACME client is the one
+# issuer outside the cluster: DNS-01 on Cloudflare, renewed by its own daily
+# cron, and after each renewal an automation puts the certificate where it is
+# used. Everything below is named with the `homelab_` prefix or carries
+# opnsense_marker, so the objects this repo owns are obvious in the UI.
+# ---------------------------------------------------------------------------
+
+# The ACME account and the DNS-01 validation. To adopt the ones made by hand,
+# set these to their names in Services > ACME Client; otherwise new ones are
+# created next to them and the hand-made ones can be deleted afterwards.
+opnsense_acme_account_name: homelab-letsencrypt
+opnsense_acme_ca: letsencrypt
+opnsense_acme_email: "{{ vault_opnsense_acme_email | default('') }}"
+opnsense_acme_validation_name: homelab-cloudflare
+# A Cloudflare API token on the site.domain zone with Zone > Zone > Read (acme.sh
+# looks the zone up by name) and Zone > DNS > Edit.
+opnsense_acme_cloudflare_token: "{{ vault_opnsense_cloudflare_acme_token | default('') | trim }}"
+# The API never returns the token, so it cannot be compared: it is written
+# when the validation is created, and again on a run with this set to true.
+opnsense_acme_rotate_token: false
+
+# Days after issue to renew. Let's Encrypt certificates last 90 days.
+opnsense_acme_renew_interval: 60
+opnsense_acme_key_length: key_ec256
+# The iDRAC gets RSA: older iDRAC9 firmware refuses EC keys.
+opnsense_acme_idrac_key_length: key_2048
+
+# Seconds to wait for a first issuance (DNS-01 propagation included).
+opnsense_acme_issue_timeout: 600
+
+# One wildcard for the proxy and the GUI; its key never leaves the router.
+opnsense_https_wildcard: "*.{{ site.domain }}"
+
+# HAProxy's address lives on this interface. OPNsense lists the loopback as
+# lo0 in Interfaces > Virtual IPs.
+opnsense_proxy_vip_interface: lo0
+
+# Deploy targets. The automations' secret fields (the Proxmox token) are
+# written when an automation is created, and on a run with this set to true.
+opnsense_acme_rotate_actions: false
+
+# deploy: proxmox. The token is the one stage 1 issues (pve_api consumer
+# `certs`) and writes, encrypted, into the homelab-secrets checkout. It is read
+# from there, so there is nothing to copy by hand.
+opnsense_secrets_repo: >-
+  {{ (playbook_dir ~ '/../group_vars/all/vault.sops.yml') | realpath | dirname | dirname }}
+opnsense_pve_cert_token_file: "{{ opnsense_secrets_repo }}/stage1-bootstrap/pve-api-tokens/certs.sops.yml"
+
+# deploy: idrac. OPNsense uploads the certificate over SFTP to the runner's
+# chrooted `certdrop` account (stage 1, roles/certdrop). Paste the runner's
+# ed25519 host key here (`pct exec 111 -- cat /etc/ssh/ssh_host_ed25519_key.pub`,
+# type and key) so the upload checks it; empty accepts the key on first use.
+opnsense_certdrop_user: certdrop
+opnsense_certdrop_path: /idrac
+opnsense_certdrop_host_key: ""
+
 # Set by playbooks/verify.yml. Turns a "would change" in check mode into a
 # failed drift check instead of a silent no-op.
 opnsense_verify_mode: false
+
+# True in a run that must create nothing: --check, or verify.yml. The latter
+# sets check_mode on its tasks, which ansible_check_mode does not reflect.
+opnsense_dry_run: "{{ ansible_check_mode or opnsense_verify_mode | bool }}"

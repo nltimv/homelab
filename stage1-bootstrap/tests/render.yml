@@ -71,6 +71,7 @@
           - "'-source 10.100.20.0/24 -p tcp -dport 8006' in r_fw"
           - "'-source 10.100.20.0/24 -p tcp -dport 9221' in r_fw"
           - "r_fw is not search('dport 53\\b')"
+          - "'-source 10.100.99.1 -p tcp -dport 8006' in r_fw"
 
     - name: PowerDNS listens on netcore and lets VLAN 20 reach the API
       ansible.builtin.assert:
@@ -80,11 +81,12 @@
           - "r_pdns is search('webserver-allow-from=.*10\\.100\\.20\\.0/24')"
           - "'ns1.internal.nltimv.net.' in r_pdns"
 
-    - name: Semaphore binds the runner's address
+    - name: Semaphore binds the runner's address and links to its HTTPS name
       ansible.builtin.assert:
         that:
           - r_sem.interface == '10.100.10.11'
           - r_sem.dialect == 'sqlite'
+          - r_sem.web_host == 'https://semaphore.nltimv.net'
 
     - name: container NICs - VLAN 10 untagged, VLAN 20 tagged
       ansible.builtin.include_tasks: "{{ playbook_dir }}/net0.yml"

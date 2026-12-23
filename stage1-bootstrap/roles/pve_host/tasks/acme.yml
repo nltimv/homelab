@@ -1,0 +1,57 @@
+---
+# The host's certificate comes from OPNsense (network.yml `https`, deploy:
+# proxmox), which uploads it through the API after every renewal. Proxmox's
+# own ACME client would order its own and overwrite that upload, so its
+# domains are removed here, but only once the certificate in place already
+# covers the network.yml name: until OPNsense has delivered, the old setup
+# keeps renewing.
+#
+# Left alone, on purpose: the ACME account and the Cloudflare DNS plugin
+# under Datacenter > ACME. Delete them by hand once nothing uses them; the
+# plugin holds a Cloudflare token.
+
+- name: pve | the name OPNsense issues this host's certificate for
+  ansible.builtin.set_fact:
+    pve_https_names: >-
+      {{ (https.services | default([])) | selectattr('deploy', 'defined')
+         | selectattr('deploy', 'equalto', 'proxmox') | map(attribute='name')
+         | map('regex_replace', '$', '.' ~ site.domain) | list }}
+
+- name: pve | built-in ACME
+  when: pve_https_names | length > 0
+  block:
+    - name: pve | node config
+      ansible.builtin.command:
+        argv: [pvesh, get, "/nodes/{{ ansible_facts.hostname }}/config", --output-format, json]
+      register: pve_node_config
+      changed_when: false
+      check_mode: false
+
+    - name: pve | the names on the certificate pveproxy serves
+      ansible.builtin.command:
+        argv: [openssl, x509, -in, /etc/pve/local/pveproxy-ssl.pem, -noout, -ext, subjectAltName]
+      register: pve_cert_san
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: pve | what to do
+      ansible.builtin.set_fact:
+        pve_builtin_acme_keys: >-
+          {{ (pve_node_config.stdout | from_json).keys() | select('match', '^acme(domain\d+)?$') | list }}
+        pve_cert_from_opnsense: >-
+          {{ pve_cert_san.rc == 0 and pve_https_names | reject('in', pve_cert_san.stdout) | list | length == 0 }}
+
+    - name: pve | OPNsense has not delivered yet
+      ansible.builtin.debug:
+        msg: >-
+          Proxmox's own ACME setup stays until the certificate in place covers
+          {{ pve_https_names | join(', ') }}: apply stage 0, which issues it and
+          uploads it, then run this again.
+      when: pve_builtin_acme_keys | length > 0 and not pve_cert_from_opnsense
+
+    - name: pve | retire Proxmox's own ACME domains
+      ansible.builtin.command:
+        argv: [pvesh, set, "/nodes/{{ ansible_facts.hostname }}/config", --delete, "{{ pve_builtin_acme_keys | join(',') }}"]
+      when: pve_builtin_acme_keys | length > 0 and pve_cert_from_opnsense
+      changed_when: true

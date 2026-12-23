@@ -12,11 +12,28 @@ semaphore_home: /var/lib/semaphore
 semaphore_config: /etc/semaphore/config.json
 semaphore_db: "{{ semaphore_home }}/semaphore.sqlite"
 
-# Plain HTTP on the management VLAN. Only the trusted tiers reach VLAN 10
-# (§4.5); TLS can come with the internal Gateway later.
+# Plain HTTP on the management VLAN, behind HAProxy on OPNsense, which
+# serves it as https://semaphore.<domain> (network.yml `https`). The playbooks
+# themselves talk to it on semaphore_url, from the runner.
 semaphore_address: "{{ infra_hosts.runner.ip }}"
 semaphore_port: 3000
 semaphore_url: "http://{{ semaphore_address }}:{{ semaphore_port }}"
+# The address people use: the proxied name, if network.yml has one for this
+# port on the runner. Semaphore puts it in the links it sends.
+semaphore_web_host: >-
+  {%- set names = (https.services | default([])) | selectattr('proxy', 'defined')
+      | selectattr('proxy.host', 'equalto', 'runner') | selectattr('proxy.port', 'equalto', semaphore_port)
+      | map(attribute='name') | list -%}
+  {{ ('https://' ~ names[0] ~ '.' ~ site.domain) if names else semaphore_url }}
+
+# Once the proxied name works: accept :3000 only from OPNsense (HAProxy) and
+# the runner itself, so the HTTPS name is the only way in. Break glass with
+#   ssh -L 3000:{{ semaphore_address }}:3000 root@{{ semaphore_address }}
+semaphore_proxy_only: false
+semaphore_proxy_only_allow:
+  - "{{ infra_hosts.opnsense.ip }}"
+  - "{{ semaphore_address }}"
+  - 127.0.0.1
 
 semaphore_admin_login: admin
 semaphore_admin_name: Homelab admin
@@ -38,3 +55,14 @@ semaphore_seed: true
 semaphore_seed_project: homelab
 semaphore_seed_repo_url: https://github.com/nltimv/homelab.git
 semaphore_seed_repo_branch: main
+
+# The iDRAC certificate job (playbooks/idrac_cert.yml): seeded as a template
+# with a daily schedule. It installs the certificate OPNsense drops on this
+# runner (roles/certdrop) when the iDRAC serves a different one. Its iDRAC
+# login comes from the vault and is kept on the runner, readable by
+# Semaphore only.
+semaphore_seed_idrac_cert: "{{ (https.services | default([])) | selectattr('deploy', 'defined') | selectattr('deploy', 'equalto', 'idrac') | list | length > 0 }}"
+semaphore_idrac_cert_schedule: "17 5 * * *"
+semaphore_idrac_credentials_file: /etc/homelab/idrac-cert.json
+semaphore_idrac_user: "{{ vault_idrac_cert_user | default('') }}"
+semaphore_idrac_password: "{{ vault_idrac_cert_password | default('') }}"

@@ -1,0 +1,6 @@
+---
+# As in lxc_base: restarts a running ssh.service (a reload breaks it behind
+# ssh.socket), and is a no-op when it is not running.
+- name: reload sshd
+  ansible.builtin.command: systemctl try-restart ssh.service
+  changed_when: true

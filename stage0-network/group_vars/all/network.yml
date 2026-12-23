@@ -6,8 +6,9 @@
 # written here exactly once. Everything else renders from it:
 #
 #   stage 0  5130 SVIs, ACLs, DHCP relay, port map   (roles/comware)
-#            OPNsense static route, outbound NAT, filter rules, Kea subnets
-#   stage 1  Proxmox `bridge-vids`, LXC addresses
+#            OPNsense static route, outbound NAT, filter rules, Kea subnets,
+#            internal HTTPS names, certificates and HAProxy   (`https`)
+#   stage 1  Proxmox `bridge-vids`, LXC addresses, certificate deploy targets
 #   stage 2  talconfig.yaml node addresses (must sit outside dhcp_pool/lb_pool)
 #   stage 3  CiliumLoadBalancerIPPool  (from vlan 20 `lb_pool`)
 #
@@ -214,3 +215,56 @@ ports:
     description: "living-room switch"
     type: access
     vlan: 40
+
+# -----------------------------------------------------------------------------
+# What VLANs that are not trusted may reach on the router itself. The egress
+# rules above pass `destination any`, which includes every address OPNsense
+# owns: its GUI, its API and the HAProxy address below. A VLAN listed here
+# reaches only these services on the router, and nothing else of it. Rendered
+# as filter rules on the transit interface, ahead of the egress rules.
+# -----------------------------------------------------------------------------
+router_access:
+  - from: servers
+    allow:
+      - { proto: udp, port: 53,  comment: "DNS (Unbound)" }
+      - { proto: tcp, port: 53,  comment: "DNS (Unbound)" }
+      - { proto: udp, port: 67,  comment: "DHCP, relayed by the switch" }
+      - { proto: udp, port: 123, comment: "NTP" }
+      - { proto: icmp,           comment: "ping" }
+
+# -----------------------------------------------------------------------------
+# Internal HTTPS. Every web UI gets a name under site.domain with a Let's
+# Encrypt certificate that OPNsense issues (DNS-01 on Cloudflare) and renews.
+# The names resolve only inside the network: Unbound answers them from host
+# overrides rendered from this list. OPNsense is the one issuer for everything
+# outside the cluster; stage 3's Gateways keep cert-manager (§7.3).
+#
+#   proxy:   HAProxy on OPNsense terminates TLS with the wildcard certificate
+#            and forwards to host:port over plain HTTP. Adding one of these
+#            and applying stage 0 is the whole job of publishing a web UI.
+#   direct:  the name points at the host itself, which serves TLS with its
+#            own certificate for just that name. For the break-glass UIs that
+#            must not depend on the proxy. `deploy` says how it gets there:
+#              gui      the OPNsense web GUI; it uses the wildcard certificate
+#              proxmox  uploaded through the Proxmox API after every renewal,
+#                       with the token stage 1 issues (pve_api: certs)
+#              idrac    dropped on the runner over SFTP; a daily Semaphore job
+#                       installs it on the iDRAC when it changes
+#            `port` is where it serves TLS, when that is not 443.
+#            Without `deploy`, a direct entry is only a name: for hosts that
+#            serve no web UI (the nas: SMB and NFS), so no certificate.
+#
+# Only the trusted tiers (mgmt, clients, VPN) reach the proxy: see
+# router_access above.
+# -----------------------------------------------------------------------------
+https:
+  # HAProxy's own address: a /32 on OPNsense's loopback, outside every VLAN
+  # and the VPN. The switch reaches it through its default route, exactly as
+  # it reaches the VPN subnet, so no switch change is needed.
+  proxy_address: 10.100.97.1
+  services:
+    - { name: router,     direct: opnsense, deploy: gui,     description: "OPNsense web GUI" }
+    - { name: pve-vms1,   direct: pve,      deploy: proxmox, port: 8006, description: "Proxmox VE" }
+    - { name: idrac-vms1, direct: idrac,    deploy: idrac,   description: "R640 iDRAC" }
+    - { name: semaphore,  proxy: { host: runner, port: 3000 }, description: "Semaphore UI" }
+    - { name: nas,        direct: nas,                       description: "nas LXC: SMB + NFS (name only)" }

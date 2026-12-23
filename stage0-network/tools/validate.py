@@ -169,6 +169,63 @@ def main() -> int:
         if entry["vlan"] not in by_name:
             fail(f"internet_egress: no VLAN named {entry['vlan']}")
 
+    # --- what untrusted VLANs may reach on the router ---------------------
+    for entry in model.get("router_access") or []:
+        source = entry["from"]
+        if source not in by_name:
+            fail(f"router_access: no VLAN named {source}")
+        elif by_name[source].get("trusted"):
+            fail(f"router_access: {source} is a trusted tier, which may reach the router freely")
+        for allow in entry.get("allow", []):
+            if allow["proto"] not in ("tcp", "udp", "icmp"):
+                fail(f"router_access {source}: unsupported protocol {allow['proto']}")
+            elif allow["proto"] != "icmp" and not 1 <= int(allow.get("port", 0)) <= 65535:
+                fail(f"router_access {source}: {allow['proto']} needs a port between 1 and 65535")
+
+    # --- internal HTTPS -----------------------------------------------------
+    https = model.get("https")
+    if https:
+        proxy = addr(https["proxy_address"])
+        for name, subnet in all_subnets:
+            if proxy in subnet:
+                fail(f"https.proxy_address {proxy} is inside {name} {subnet}; "
+                     "it must be routed to the router, not live in a VLAN")
+        if str(proxy) in seen_ips:
+            fail(f"https.proxy_address {proxy} is already {seen_ips[str(proxy)]}'s address")
+        if proxy not in supernet:
+            fail(f"https.proxy_address {proxy} is outside the supernet {supernet}, so "
+                 "the router's supernet rule and NAT do not cover it")
+
+        names = [s["name"] for s in https["services"]]
+        for duplicate in sorted({n for n in names if names.count(n) > 1}):
+            fail(f"https: the name {duplicate} is used twice")
+        for service in https["services"]:
+            label = f"https service {service['name']}"
+            if not service["name"].replace("-", "").isalnum() or service["name"] != service["name"].lower():
+                fail(f"{label}: a name is one lower-case DNS label (letters, digits, hyphens)")
+            if ("proxy" in service) == ("direct" in service):
+                fail(f"{label}: set exactly one of proxy or direct")
+                continue
+            if "proxy" in service:
+                host = service["proxy"].get("host")
+                if host not in model["infra_hosts"]:
+                    fail(f"{label}: proxy host {host} is not in infra_hosts")
+                if not 1 <= int(service["proxy"].get("port", 0)) <= 65535:
+                    fail(f"{label}: proxy port out of range")
+                if "deploy" in service:
+                    fail(f"{label}: a proxied service uses the proxy's wildcard; drop deploy")
+            else:
+                if service["direct"] not in model["infra_hosts"]:
+                    fail(f"{label}: direct host {service['direct']} is not in infra_hosts")
+                if "deploy" in service and service["deploy"] not in ("gui", "proxmox", "idrac"):
+                    fail(f"{label}: deploy must be gui, proxmox or idrac, or left out for a name only")
+                if not 1 <= int(service.get("port", 443)) <= 65535:
+                    fail(f"{label}: port out of range")
+        deploys = [s.get("deploy") for s in https["services"] if "direct" in s]
+        for kind in ("gui", "proxmox", "idrac"):
+            if deploys.count(kind) > 1:
+                fail(f"https: deploy {kind} is used by more than one service")
+
     # --- reserved (layer-2 only) VLANs ------------------------------------
     reserved = model.get("reserved_vlans") or []
     for entry in reserved:

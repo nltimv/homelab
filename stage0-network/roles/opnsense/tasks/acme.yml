@@ -1,0 +1,27 @@
+---
+# Certificates for network.yml `https` (os-acme-client). OPNsense is the one
+# issuer for everything outside the cluster: one Let's Encrypt account, one
+# DNS-01 validation on Cloudflare, and the plugin's own daily cron renews.
+# Each certificate has automations that put it where it is used, so a renewal
+# needs nobody:
+#
+#   wildcard  *.<domain>      HAProxy and the GUI     restart both
+#   proxmox   <name>.<domain> the Proxmox UI and API  upload through its API
+#   idrac     <name>.<domain> the iDRAC               SFTP to the runner, where
+#                                                     a Semaphore job installs it
+#
+# The collection only saves a certificate; issuing it is asked for here, once,
+# the first time, and then left to the cron.
+
+- name: opnsense | os-acme-client plugin
+  oxlorg.opnsense.package:
+    name: os-acme-client
+    action: install
+  notify: opnsense object changed
+  register: opnsense_acme_plugin
+
+# A verify run against a router without the plugin has already reported that
+# as drift; the plugin's API does not exist yet, so there is nothing to compare.
+- name: opnsense | ACME objects
+  ansible.builtin.import_tasks: acme_objects.yml
+  when: not (opnsense_dry_run | bool and opnsense_acme_plugin is changed)

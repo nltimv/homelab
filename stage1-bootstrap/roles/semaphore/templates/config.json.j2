@@ -7,7 +7,7 @@
   "access_key_encryption": semaphore_access_key_encryption,
   "interface": semaphore_address,
   "port": semaphore_port | string,
-  "web_host": semaphore_url,
+  "web_host": semaphore_web_host | trim,
   "max_parallel_tasks": 2,
   "git_client": "cmd_git"
 } | to_nice_json }}

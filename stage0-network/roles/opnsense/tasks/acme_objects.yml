@@ -1,0 +1,417 @@
+---
+# The os-acme-client objects behind acme.yml: the account, the validation, the
+# automations and the certificates, and the first issuance.
+#
+# In check mode (verify.yml) nothing is created, so a certificate whose
+# account, validation or automations do not exist yet is not compared: the
+# module would only fail to resolve them. Their absence is already reported as
+# drift by the tasks that would create them.
+
+- name: opnsense | ACME client on, with automatic renewal
+  oxlorg.opnsense.acme_general:
+    enabled: true
+    auto_renewal: true
+    # The wildcard's restart automation handles HAProxy; the plugin's own
+    # integration would add HTTP-01 plumbing this setup never uses.
+    haproxy_integration: false
+  notify: opnsense object changed
+
+# One read of the whole ACME configuration: what exists, and for each
+# certificate whether it has ever been issued (certRefId).
+- name: opnsense | read the ACME configuration
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/acmeclient/settings/get"
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+  register: opnsense_acme_read
+  changed_when: false
+  check_mode: false
+  # A plugin installed earlier in this run has its API a little later: the
+  # install finishes in the background.
+  until: opnsense_acme_read.status == 200
+  retries: 30
+  delay: 10
+
+- name: opnsense | index it
+  ansible.builtin.set_fact:
+    opnsense_acme_existing_validations: >-
+      {{ (opnsense_acme_read.json.acmeclient.validations.validation | default({}) or {})
+         | dict2items | map(attribute='value.name') | list }}
+    opnsense_acme_existing_actions: >-
+      {{ (opnsense_acme_read.json.acmeclient.actions.action | default({}) or {})
+         | dict2items | map(attribute='value.name') | list }}
+    opnsense_acme_existing_accounts: >-
+      {{ (opnsense_acme_read.json.acmeclient.accounts.account | default({}) or {})
+         | dict2items | map(attribute='value.name') | list }}
+
+- name: opnsense | Let's Encrypt account
+  oxlorg.opnsense.acme_account:
+    name: "{{ opnsense_acme_account_name }}"
+    description: "{{ opnsense_marker }}"
+    email: "{{ opnsense_acme_email or omit }}"
+    ca: "{{ opnsense_acme_ca }}"
+    # Registered below instead: the collection asks to register a new account
+    # before it knows the account's id, which the API answers with a 404.
+    register: false
+    state: present
+    enabled: true
+  notify: opnsense object changed
+
+- name: opnsense | read the account back
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/acmeclient/settings/get"
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+  register: opnsense_acme_account_read
+  changed_when: false
+  check_mode: false
+
+# statusCode 200 is a registered account; anything else (100 when new) is not.
+- name: opnsense | the account as the router has it
+  ansible.builtin.set_fact:
+    opnsense_acme_account: >-
+      {{ (opnsense_acme_account_read.json.acmeclient.accounts.account | default({}) or {})
+         | dict2items | selectattr('value.name', 'equalto', opnsense_acme_account_name)
+         | first | default({}) }}
+
+- name: opnsense | the account is not registered with Let's Encrypt yet
+  ansible.builtin.debug:
+    msg: "{{ opnsense_acme_account_name }} is not registered yet; apply registers it."
+  when: (opnsense_acme_account.value.statusCode | default('') | string) != '200'
+  changed_when: true
+  notify: opnsense object changed
+
+- name: opnsense | register it
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/acmeclient/accounts/register/{{ opnsense_acme_account.key }}"
+    method: POST
+    body_format: json
+    body: {}
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+    timeout: 120
+  when:
+    - not opnsense_dry_run | bool
+    - opnsense_acme_account.key is defined
+    - (opnsense_acme_account.value.statusCode | default('') | string) != '200'
+  changed_when: true
+
+# What acme.sh will do with the token, asked of Cloudflare first: find the
+# zone by name (needs Zone Read). Without this a bad token only shows up on
+# the router as "invalid domain" during issuance.
+- name: opnsense | the Cloudflare token can see {{ site.domain }}
+  ansible.builtin.uri:
+    url: "https://api.cloudflare.com/client/v4/zones?name={{ site.domain }}"
+    headers:
+      Authorization: "Bearer {{ opnsense_acme_cloudflare_token }}"
+    status_code: [200, 400, 401, 403]
+  register: opnsense_acme_cf_zone
+  check_mode: false
+  no_log: true
+
+- name: opnsense | it does
+  ansible.builtin.assert:
+    that:
+      - opnsense_acme_cf_zone.status == 200
+      - opnsense_acme_cf_zone.json.result | default([]) | length == 1
+    fail_msg: >-
+      vault_opnsense_cloudflare_acme_token cannot see the {{ site.domain }} zone
+      (HTTP {{ opnsense_acme_cf_zone.status }},
+      {{ opnsense_acme_cf_zone.json.result | default([]) | length }} zones,
+      errors: {{ opnsense_acme_cf_zone.json.errors | default([]) | map(attribute='message') | join('; ') or 'none' }}).
+      It needs Zone > Zone > Read and Zone > DNS > Edit on {{ site.domain }}.
+    quiet: true
+
+# The token is write-only in the API, and the collection reports a DNS-01
+# validation as changed on every run for that reason. So it is written only
+# when the validation is missing, or when a rotation is asked for.
+- name: opnsense | Cloudflare DNS-01 validation
+  oxlorg.opnsense.acme_validation:
+    name: "{{ opnsense_acme_validation_name }}"
+    description: "{{ opnsense_marker }} - Cloudflare, {{ site.domain }}"
+    method: dns01
+    dns_service: dns_cf
+    dns_cf_token: "{{ opnsense_acme_cloudflare_token }}"
+    state: present
+    enabled: true
+  when: >-
+    opnsense_acme_validation_name not in opnsense_acme_existing_validations
+    or opnsense_acme_rotate_token | bool
+  notify: opnsense object changed
+
+# --- deploy targets ---------------------------------------------------------
+
+- name: opnsense | which deploys network.yml asks for
+  ansible.builtin.set_fact:
+    opnsense_https_proxied: "{{ https.services | selectattr('proxy', 'defined') | list }}"
+    opnsense_https_device_certs: >-
+      {{ https.services | selectattr('direct', 'defined') | selectattr('deploy', 'defined')
+         | selectattr('deploy', 'in', ['proxmox', 'idrac']) | list }}
+    opnsense_https_gui: "{{ https.services | selectattr('deploy', 'defined') | selectattr('deploy', 'equalto', 'gui') | list | length > 0 }}"
+
+- name: opnsense | the Proxmox token stage 1 issued
+  ansible.builtin.stat:
+    path: "{{ opnsense_pve_cert_token_file }}"
+  register: opnsense_pve_token_stat
+  when: opnsense_https_device_certs | selectattr('deploy', 'equalto', 'proxmox') | list | length > 0
+
+- name: opnsense | read it (decrypted in memory)
+  ansible.builtin.set_fact:
+    opnsense_pve_cert_token: "{{ lookup('community.sops.sops', opnsense_pve_cert_token_file) | from_yaml }}"
+  when: opnsense_pve_token_stat.stat.exists | default(false)
+  no_log: true
+
+- name: opnsense | without it there is nothing to upload to Proxmox with yet
+  ansible.builtin.debug:
+    msg: >-
+      {{ opnsense_pve_cert_token_file }} does not exist yet. Run stage 1's
+      host.yml first (it issues the `certs` token and writes that file), then
+      apply again. The Proxmox certificate is skipped until then.
+  when:
+    - opnsense_pve_token_stat is not skipped
+    - not opnsense_pve_token_stat.stat.exists
+
+- name: opnsense | the automations every certificate can use
+  ansible.builtin.set_fact:
+    opnsense_acme_actions: >-
+      {%- set out = [] -%}
+      {%- if opnsense_https_gui -%}
+      {%- set _ = out.append({'name': 'homelab_restart_gui', 'type': 'configd_restart_gui', 'what': 'restart the GUI'}) -%}
+      {%- endif -%}
+      {%- if opnsense_https_proxied | length > 0 -%}
+      {%- set _ = out.append({'name': 'homelab_restart_haproxy', 'type': 'configd_restart_haproxy', 'what': 'restart HAProxy'}) -%}
+      {%- endif -%}
+      {%- for svc in opnsense_https_device_certs -%}
+      {%- if svc.deploy == 'idrac' -%}
+      {%- set _ = out.append({'name': 'homelab_deploy_' ~ svc.name | replace('-', '_'), 'type': 'configd_upload_sftp',
+                              'what': 'upload to the runner for ' ~ svc.name, 'svc': svc.name}) -%}
+      {%- elif svc.deploy == 'proxmox' and opnsense_pve_cert_token is defined -%}
+      {%- set _ = out.append({'name': 'homelab_deploy_' ~ svc.name | replace('-', '_'), 'type': 'acme_proxmoxve',
+                              'what': 'upload to Proxmox ' ~ svc.name, 'svc': svc.name}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{- out -}}
+
+# The collection compares an automation on its type only, so its other fields
+# are written when it is created. To change one (a new Proxmox token, the
+# runner's host key) run once with opnsense_acme_rotate_actions=true: the
+# automations are removed and created again, and the certificates below link
+# to the new ones.
+- name: opnsense | remove the automations being rotated
+  oxlorg.opnsense.acme_action:
+    name: "{{ item.name }}"
+    state: absent
+  loop: "{{ opnsense_acme_actions }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: opnsense_acme_rotate_actions | bool and item.name in opnsense_acme_existing_actions
+  notify: opnsense object changed
+
+- name: opnsense | automations
+  oxlorg.opnsense.acme_action:
+    name: "{{ item.name }}"
+    description: "{{ opnsense_marker }} - {{ item.what }}"
+    type: "{{ item.type }}"
+    # deploy: idrac. Files land in the chroot as cert.pem, key.pem, ca.pem
+    # and fullchain.pem, readable by the runner's semaphore group (the drop
+    # directory is setgid semaphore).
+    sftp_host: "{{ infra_hosts.runner.ip if item.type == 'configd_upload_sftp' else omit }}"
+    sftp_host_key: "{{ (opnsense_certdrop_host_key or omit) if item.type == 'configd_upload_sftp' else omit }}"
+    sftp_port: "{{ 22 if item.type == 'configd_upload_sftp' else omit }}"
+    sftp_user: "{{ opnsense_certdrop_user if item.type == 'configd_upload_sftp' else omit }}"
+    sftp_identity_type: "{{ 'ed25519' if item.type == 'configd_upload_sftp' else omit }}"
+    sftp_remote_path: "{{ opnsense_certdrop_path if item.type == 'configd_upload_sftp' else omit }}"
+    sftp_chmod: "{{ '0440' if item.type == 'configd_upload_sftp' else omit }}"
+    sftp_chmod_key: "{{ '0440' if item.type == 'configd_upload_sftp' else omit }}"
+    sftp_filename_cert: "{{ 'cert.pem' if item.type == 'configd_upload_sftp' else omit }}"
+    sftp_filename_key: "{{ 'key.pem' if item.type == 'configd_upload_sftp' else omit }}"
+    sftp_filename_ca: "{{ 'ca.pem' if item.type == 'configd_upload_sftp' else omit }}"
+    sftp_filename_fullchain: "{{ 'fullchain.pem' if item.type == 'configd_upload_sftp' else omit }}"
+    # deploy: proxmox. By address, so the upload does not depend on DNS.
+    acme_proxmoxve_server: "{{ infra_hosts.pve.ip if item.type == 'acme_proxmoxve' else omit }}"
+    acme_proxmoxve_port: "{{ 8006 if item.type == 'acme_proxmoxve' else omit }}"
+    acme_proxmoxve_nodename: "{{ opnsense_pve_cert_token.node if item.type == 'acme_proxmoxve' else omit }}"
+    acme_proxmoxve_user: "{{ (opnsense_pve_cert_token.token_id.split('!') | first).split('@') | first if item.type == 'acme_proxmoxve' else omit }}"
+    acme_proxmoxve_realm: "{{ (opnsense_pve_cert_token.token_id.split('!') | first).split('@') | last if item.type == 'acme_proxmoxve' else omit }}"
+    acme_proxmoxve_tokenid: "{{ opnsense_pve_cert_token.token_id.split('!') | last if item.type == 'acme_proxmoxve' else omit }}"
+    acme_proxmoxve_tokenkey: "{{ opnsense_pve_cert_token.token_secret if item.type == 'acme_proxmoxve' else omit }}"
+    state: present
+    enabled: true
+  loop: "{{ opnsense_acme_actions }}"
+  loop_control:
+    label: "{{ item.name }} ({{ item.type }})"
+  # The Proxmox automation carries its token.
+  no_log: true
+  notify: opnsense object changed
+
+# --- certificates -------------------------------------------------------------
+
+- name: opnsense | the certificates network.yml needs
+  ansible.builtin.set_fact:
+    opnsense_acme_certificates: >-
+      {%- set out = [] -%}
+      {%- set wildcard_actions = opnsense_acme_actions | selectattr('type', 'in', ['configd_restart_gui', 'configd_restart_haproxy'])
+                                 | map(attribute='name') | list -%}
+      {%- if wildcard_actions | length > 0 -%}
+      {%- set _ = out.append({'key': 'wildcard', 'cn': opnsense_https_wildcard, 'key_length': opnsense_acme_key_length,
+                              'actions': wildcard_actions}) -%}
+      {%- endif -%}
+      {%- for action in opnsense_acme_actions | selectattr('svc', 'defined') -%}
+      {%- set svc = https.services | selectattr('name', 'equalto', action.svc) | first -%}
+      {%- set _ = out.append({'key': svc.name, 'cn': svc.name ~ '.' ~ site.domain,
+                              'key_length': opnsense_acme_idrac_key_length if svc.deploy == 'idrac' else opnsense_acme_key_length,
+                              'actions': [action.name]}) -%}
+      {%- endfor -%}
+      {{- out -}}
+
+# The certificate module resolves its restart automations by name and, when
+# one is missing, fails with a collection bug ("'list' object has no attribute
+# 'join'") instead of naming it. Check here first, against what the router
+# has right now, so a missing automation is named.
+- name: opnsense | read the automations back
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/acmeclient/settings/get"
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+  register: opnsense_acme_actions_read
+  changed_when: false
+  check_mode: false
+
+- name: opnsense | every automation a certificate links to exists
+  vars:
+    _found: >-
+      {{ (opnsense_acme_actions_read.json.acmeclient.actions.action | default({}) or {})
+         | dict2items | map(attribute='value.name') | list }}
+    _wanted: "{{ opnsense_acme_certificates | map(attribute='actions') | flatten | unique | list }}"
+  ansible.builtin.assert:
+    that: _wanted | difference(_found) | length == 0
+    fail_msg: >-
+      Automations missing on the router: {{ _wanted | difference(_found) | join(', ') }}.
+      The router has: {{ _found | join(', ') if _found else 'none' }}.
+    success_msg: "Automations present: {{ _wanted | join(', ') }}"
+    quiet: true
+  when: not opnsense_dry_run | bool
+
+- name: opnsense | certificates
+  oxlorg.opnsense.acme_certificate:
+    name: "{{ item.cn }}"
+    description: "{{ opnsense_marker }} - {{ item.key }}"
+    account: "{{ opnsense_acme_account_name }}"
+    validation: "{{ opnsense_acme_validation_name }}"
+    key_length: "{{ item.key_length }}"
+    renew_interval: "{{ opnsense_acme_renew_interval }}"
+    auto_renewal: true
+    restart_actions: "{{ item.actions }}"
+    state: present
+    enabled: true
+  loop: "{{ opnsense_acme_certificates }}"
+  loop_control:
+    label: "{{ item.cn }}"
+  when: >-
+    not opnsense_dry_run | bool
+    or (opnsense_acme_account_name in opnsense_acme_existing_accounts
+        and opnsense_acme_validation_name in opnsense_acme_existing_validations
+        and item.actions | difference(opnsense_acme_existing_actions) | length == 0)
+  notify: opnsense object changed
+
+# --- first issuance -------------------------------------------------------------
+
+- name: opnsense | read the certificates back
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/acmeclient/settings/get"
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+  register: opnsense_acme_reread
+  changed_when: false
+  check_mode: false
+
+- name: opnsense | index the certificates by description
+  ansible.builtin.set_fact:
+    opnsense_acme_certs_state: >-
+      {%- set out = {} -%}
+      {%- for uuid, cert in (opnsense_acme_reread.json.acmeclient.certificates.certificate | default({}) or {}).items() -%}
+      {%- set _ = out.update({cert.description: {'uuid': uuid, 'refid': cert.certRefId | default(''),
+                                                 'status': cert.statusCode | default('')}}) -%}
+      {%- endfor -%}
+      {{- out -}}
+
+- name: opnsense | certificates that have never been issued
+  ansible.builtin.set_fact:
+    opnsense_acme_unissued: >-
+      {{ opnsense_acme_certificates
+         | map(attribute='key') | map('regex_replace', '^', opnsense_marker ~ ' - ')
+         | reject('in', opnsense_acme_certs_state | dict2items | selectattr('value.refid') | map(attribute='key') | list)
+         | list }}
+
+- name: opnsense | not issued yet
+  ansible.builtin.debug:
+    msg: "{{ item }} has no certificate yet; apply issues it."
+  loop: "{{ opnsense_acme_unissued }}"
+  changed_when: true
+  notify: opnsense object changed
+
+- name: opnsense | issue them
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/acmeclient/certificates/sign/{{ opnsense_acme_certs_state[item].uuid }}"
+    method: POST
+    body_format: json
+    body: {}
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+  loop: "{{ opnsense_acme_unissued }}"
+  when:
+    - not opnsense_dry_run | bool
+    - item in opnsense_acme_certs_state
+  changed_when: true
+
+- name: opnsense | wait for Let's Encrypt
+  ansible.builtin.uri:
+    url: "{{ opnsense_url }}/api/acmeclient/settings/get"
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_ssl_verify }}"
+  register: opnsense_acme_wait
+  until: >-
+    opnsense_acme_unissued
+    | reject('in', (opnsense_acme_wait.json.acmeclient.certificates.certificate | default({}) or {})
+                   | dict2items | selectattr('value.certRefId') | map(attribute='value.description') | list)
+    | list | length == 0
+  retries: "{{ (opnsense_acme_issue_timeout | int / 10) | int }}"
+  delay: 10
+  changed_when: false
+  when:
+    - not opnsense_dry_run | bool
+    - opnsense_acme_unissued | length > 0
+
+- name: opnsense | the issued certificates' references
+  ansible.builtin.set_fact:
+    opnsense_acme_refids: >-
+      {%- set out = {} -%}
+      {%- set source = opnsense_acme_wait.json if (opnsense_acme_wait.json is defined) else opnsense_acme_reread.json -%}
+      {%- for uuid, cert in (source.acmeclient.certificates.certificate | default({}) or {}).items() -%}
+      {%- if cert.description.startswith(opnsense_marker ~ ' - ') and cert.certRefId | default('') -%}
+      {%- set _ = out.update({cert.description[(opnsense_marker ~ ' - ') | length:]: cert.certRefId}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{- out -}}
+
+- name: opnsense | the GUI uses the wildcard
+  ansible.builtin.debug:
+    msg: >-
+      One-time, by hand: System > Settings > Administration > SSL certificate =
+      the {{ opnsense_https_wildcard }} certificate. Renewals then replace it in
+      place and restart the GUI. playbooks/verify.yml checks what it serves.
+  when: opnsense_https_gui and 'wildcard' in opnsense_acme_unissued | map('regex_replace', '^.* - ', '') | list

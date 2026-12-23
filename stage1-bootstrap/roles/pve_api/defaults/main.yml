@@ -4,7 +4,7 @@
 # exporter can only read.
 #
 # Tokens are privilege-separated (privsep 1) and the role is granted to both
-# the user and the token. Their secrets are shown by Proxmox exactly once, at
+# the user and the token, on `acl_path` (default /). Their secrets are shown by Proxmox exactly once, at
 # creation:
 #   - `secrets_repo`: written straight into the homelab-secrets checkout as a
 #     SOPS-encrypted file (pve_api_secrets_dir), for you to commit. Only the
@@ -61,6 +61,18 @@ pve_api_consumers:
       - Datastore.Allocate
       - Datastore.AllocateSpace
       - Datastore.Audit
+    store: secrets_repo
+  - name: certs
+    user: cert-deploy@pve
+    token: opnsense
+    comment: "OPNsense ACME client - uploads this node's certificate after each renewal"
+    role: HomelabCertDeploy
+    # POST /nodes/{node}/certificates/custom, and nothing else: granted on
+    # this node only, not on /.
+    privs:
+      - Sys.Modify
+    acl_path: "/nodes/{{ ansible_facts.hostname }}"
+    # Read by stage 0 straight from the secrets checkout (opnsense role).
     store: secrets_repo
   - name: exporter
     user: pve-exporter@pve

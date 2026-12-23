@@ -37,3 +37,9 @@
       {%- endfor -%}
       {%- endfor -%}
       {{- out -}}
+    # OPNsense uploads this host's certificate through the API after every
+    # renewal (network.yml `https`, deploy: proxmox), from its transit
+    # address, which is in none of the trusted subnets above.
+    pve_fw_cert_upload: >-
+      {{ (https.services | default([])) | selectattr('deploy', 'defined')
+         | selectattr('deploy', 'equalto', 'proxmox') | list | length > 0 }}

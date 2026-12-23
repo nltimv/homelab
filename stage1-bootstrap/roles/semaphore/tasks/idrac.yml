@@ -1,0 +1,32 @@
+---
+# The iDRAC login playbooks/idrac_cert.yml uses, kept on the runner for the
+# Semaphore job (which runs from a clone of the public repo and has no vault).
+# A dedicated iDRAC account with the "Configure iDRAC" privilege and nothing
+# more; see the homelab-secrets vault example.
+
+- name: semaphore | iDRAC login for the certificate job
+  when: semaphore_idrac_user | length > 0
+  block:
+    - name: semaphore | its directory
+      ansible.builtin.file:
+        path: "{{ semaphore_idrac_credentials_file | dirname }}"
+        state: directory
+        owner: root
+        group: semaphore
+        mode: "0750"
+
+    - name: semaphore | the login
+      ansible.builtin.copy:
+        dest: "{{ semaphore_idrac_credentials_file }}"
+        owner: root
+        group: semaphore
+        mode: "0640"
+        content: "{{ {'user': semaphore_idrac_user, 'password': semaphore_idrac_password} | to_nice_json }}\n"
+      no_log: true
+
+- name: semaphore | no iDRAC login in the vault
+  ansible.builtin.debug:
+    msg: >-
+      vault_idrac_cert_user is not set, so the idrac-cert job cannot log in to
+      the iDRAC yet. Add it and vault_idrac_cert_password to the stage 1 vault.
+  when: semaphore_idrac_user | length == 0 and semaphore_seed_idrac_cert | bool

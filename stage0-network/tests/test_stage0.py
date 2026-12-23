@@ -129,6 +129,49 @@ check(
     "a default gateway that is not the router is rejected",
 )
 
+# --- internal HTTPS -----------------------------------------------------------
+
+semaphore = next(i for i, s in enumerate(MODEL["https"]["services"]) if s["name"] == "semaphore")
+check(
+    not validate_model(mutate(**{"https.proxy_address": "10.100.10.250"})),
+    "a proxy address inside a VLAN is rejected",
+)
+check(
+    not validate_model(mutate(**{"https.proxy_address": "10.100.98.1"})),
+    "a proxy address inside the VPN subnet is rejected",
+)
+check(
+    not validate_model(mutate(**{f"https.services.{semaphore}.proxy.host": "nonexistent"})),
+    "a proxied service pointing at an unknown host is rejected",
+)
+check(
+    not validate_model(mutate(**{f"https.services.{semaphore}.direct": "runner"})),
+    "a service that is both proxied and direct is rejected",
+)
+check(
+    not validate_model(mutate(**{f"https.services.{semaphore}.name": "router"})),
+    "two services with the same name are rejected",
+)
+nas = next(i for i, s in enumerate(MODEL["https"]["services"]) if s["name"] == "nas")
+check("deploy" not in MODEL["https"]["services"][nas] and validate_model(copy.deepcopy(MODEL)),
+      "a direct entry without deploy (a name only) is accepted")
+check(
+    not validate_model(mutate(**{f"https.services.{nas}.direct": "nonexistent"})),
+    "a name-only entry pointing at an unknown host is rejected",
+)
+check(
+    not validate_model(mutate(**{"https.services.0.deploy": "scp"})),
+    "an unknown deploy method is rejected",
+)
+check(
+    not validate_model(mutate(**{"router_access.0.from": "clients"})),
+    "router_access for a trusted tier is rejected",
+)
+check(
+    not validate_model(mutate(**{"router_access.0.allow.0.port": 0})),
+    "router_access with a TCP/UDP entry and no port is rejected",
+)
+
 # --- rendering --------------------------------------------------------------
 
 config = render.render(render.load_context({"comware_safety_net": False}))

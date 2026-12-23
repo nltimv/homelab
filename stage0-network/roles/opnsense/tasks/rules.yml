@@ -5,6 +5,14 @@
 # Every VLAN arrives on the transit interface, so per-VLAN internet policy is
 # matched on source subnet — exactly as it was when each VLAN had its own
 # interface on the router.
+#
+# Order: router_access first (base + 0..99), so an untrusted VLAN's
+# `destination any` egress rule (base + 100..) can no longer reach the
+# router's own GUI, API or HAProxy address; then egress; then the supernet.
+
+- name: opnsense | what untrusted VLANs may reach on the router itself
+  ansible.builtin.import_tasks: router_access.yml
+  when: opnsense_manage_router_access | bool
 
 - name: opnsense | permit each VLAN to the internet, per its policy
   oxlorg.opnsense.rule:
@@ -16,7 +24,7 @@
     protocol: any
     source_net: "{{ (vlans | selectattr('name', 'equalto', item.vlan) | first).subnet }}"
     destination_net: any
-    sequence: "{{ opnsense_rule_sequence_base + (loop_index * 10) }}"
+    sequence: "{{ opnsense_rule_sequence_base + 100 + (loop_index * 10) }}"
     description: "{{ opnsense_marker }} - {{ item.vlan }} egress"
     # The description is unique per rule and survives a resequence; matching
     # on it means a changed sequence updates the rule instead of adding one.

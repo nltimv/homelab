@@ -48,6 +48,10 @@
   hosts: routers
   connection: local
   gather_facts: false
+  # The modules only save; the handlers apply. A run that fails halfway must
+  # still apply what it saved, or the next run sees it as unchanged and it
+  # stays pending behind the "Apply changes" banner for good.
+  force_handlers: true
   module_defaults:
     group/oxlorg.opnsense.all:
       firewall: "{{ opnsense_api_host }}"

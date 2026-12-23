@@ -5,10 +5,10 @@ when the Kubernetes estate is down (PLAN.md §5):
 
 | Machine | Address | Job |
 |---|---|---|
-| Proxmox host `pve` | `10.100.10.41` | repos, single-node cluster, ZFS tiers, VLAN-aware `vmbr0`, host firewall, API tokens, PVE exporter, alert mail |
+| Proxmox host `pve` | `10.100.10.41` | repos, single-node cluster, ZFS tiers, VLAN-aware `vmbr0`, host firewall, API tokens, PVE exporter, alert mail; serves `pve-vms1.nltimv.net:8006` |
 | LXC `netcore` (110) | `10.100.10.10` | PowerDNS, authoritative for `internal.nltimv.net` only |
-| LXC `runner` (111) | `10.100.10.11` | Semaphore UI, the pinned stage 2 toolchain, the age key, both repos |
-| LXC `nas` (130) | `10.100.20.30` | SMB + NFS on `hddpool/nas` |
+| LXC `runner` (111) | `10.100.10.11` | Semaphore UI (`https://semaphore.nltimv.net`), the pinned stage 2 toolchain, the age key, both repos, the iDRAC certificate drop |
+| LXC `nas` (130) | `10.100.20.30` | SMB + NFS on `hddpool/nas`, as `nas.nltimv.net` |
 
 Run it from the workstation. It is idempotent: a second run changes nothing.
 
@@ -20,18 +20,20 @@ group_vars/all/connection.yml  how Ansible logs in (vault key, pinned host keys)
 group_vars/all/lxcs.yml        the three containers: vmid, size, privileges, mounts
 group_vars/all/storage.yml     pool and Proxmox storage names
 inventory.yml                  pve + the containers, addressed from network.yml
-roles/pve_host/                repos, upgrades, /etc/hosts, chrony, mail, SMART/ZED, pvecm
+roles/pve_host/                repos, upgrades, /etc/hosts, chrony, mail, SMART/ZED, pvecm, ACME handover
 roles/pve_storage/             hddpool, datasets, volblocksize, ARC cap
 roles/pve_network/             /etc/network/interfaces + host firewall, under a rollback
 roles/pve_api/                 least-privilege users/roles/tokens, PVE exporter
 roles/pve_lxc/                 creates the containers with `pct`
 roles/lxc_base/                every container: updates, key-only SSH
 roles/powerdns/  roles/semaphore/  roles/toolchain/  roles/secrets_root/  roles/nas/
+roles/certdrop/                runner: the SFTP-only account OPNsense uploads the iDRAC certificate to
 playbooks/bootstrap.yml        once per install: the key-only service account
 playbooks/site.yml             everything, in order (host, lxcs, netcore, nas, runner)
 playbooks/verify.yml           the stage 1 exit criteria, against the real thing
 playbooks/validate.yml         the model, offline (CI runs it)
 playbooks/smoke.yml            the job Semaphore's seeded template runs
+playbooks/idrac_cert.yml       installs the dropped iDRAC certificate (Semaphore, daily)
 tests/render.yml               every template rendered from network.yml and checked (CI)
 ```
 
@@ -135,6 +137,11 @@ Each piece can be run on its own: `host.yml`, `lxcs.yml`, `netcore.yml`,
   runner checks out the private repo.
 - **Back up the age key off-box** (password manager and an offline copy). It is
   the last exit criterion, and the one nothing here can check.
+- **Commit the certificate token** (`pve-api-tokens/certs.sops.yml`), the same
+  way. Stage 0 reads it from the checkout to upload this host's certificate.
+- **Let OPNsense log in to the drop.** Paste the ACME client's SFTP identity
+  into `certdrop_authorized_key` (`roles/certdrop/defaults/main.yml` says
+  where to find it) and run `runner.yml` again.
 - **OPNsense, for the internal zone.** Stage 0 forwards `internal.nltimv.net`
   to netcore. Unbound also needs the zone in *Private Domains* (rebind
   protection otherwise strips its 10.100.x answers) and, if `nltimv.net` is
@@ -152,17 +159,31 @@ Each piece can be run on its own: `host.yml`, `lxcs.yml`, `netcore.yml`,
 - **The host firewall mirrors the switch.** `cluster.fw` lets the trusted tiers
   (mgmt, clients, VPN) reach SSH and the UI, and opens to VLAN 20 exactly the
   `servers → mgmt` exceptions in `network.yml` that land on the host (8006,
-  9221). Guests are not filtered; that stays the switch's job.
+  9221). OPNsense's own address may reach 8006, for the certificate upload.
+  Guests are not filtered; that stays the switch's job.
 - **Tokens are least privilege and split.** `tofu@pve` can manage VMs but not
   users or ACLs; `kubernetes-csi@pve` can only attach and allocate disks;
-  `pve-exporter@pve` is read-only. All three are privilege-separated.
+  `pve-exporter@pve` is read-only; `cert-deploy@pve` holds `Sys.Modify` on
+  this node only, which is what uploading a certificate takes. All are
+  privilege-separated.
 - **Pinned toolchain** (`roles/toolchain/defaults/main.yml`): exact versions
   with SHA-256. talosctl stays on the Talos line talhelper supports (1.13), and
   verify.yml renders a real config with that Talos and kubectl's Kubernetes.
-- **Semaphore** runs on SQLite, binds the runner's VLAN 10 address on plain
-  HTTP (only the trusted tiers reach VLAN 10), and comes with a `homelab`
-  project whose `smoke` template runs `playbooks/smoke.yml`. Its repo branch is
-  `semaphore_seed_repo_branch` (`main`).
+- **Semaphore** runs on SQLite and binds the runner's VLAN 10 address on plain
+  HTTP; people reach it as `https://semaphore.nltimv.net` through HAProxy on
+  OPNsense (stage 0). `semaphore_proxy_only: true` then drops :3000 from
+  anywhere but OPNsense and the runner itself, with an SSH tunnel as the way
+  in when the proxy is down. It comes with a `homelab` project whose `smoke`
+  template runs `playbooks/smoke.yml`, and an `idrac-cert` template on a daily
+  schedule. Its repo branch is `semaphore_seed_repo_branch` (`main`).
+- **Certificates come from OPNsense** (stage 0 README, *Internal HTTPS*). The
+  host's is uploaded through the API after every renewal; once it covers
+  `pve-vms1.nltimv.net`, `pve_host` removes Proxmox's own ACME domains so the
+  two never overwrite each other. Its ACME account and Cloudflare plugin under
+  *Datacenter → ACME* are left for you to delete. The iDRAC's lands in
+  `/srv/certdrop/idrac` on the runner, and `idrac_cert.yml` imports it over
+  Redfish when the iDRAC serves a different one (restarting the iDRAC, not the
+  server, on firmware older than 6.00).
 
 ## Not here yet
 
@@ -181,3 +202,6 @@ Each piece can be run on its own: `host.yml`, `lxcs.yml`, `netcore.yml`,
 | 3 | A privileged container with `mount=nfsd;rpc_pipefs` runs `nfs-server` on this kernel | `nas.yml` |
 | 4 | `pveum` privilege names match PVE 9 (`VM.GuestAgent.Audit`, `Mapping.*`) | `pve_api` role creation fails loudly if not |
 | 5 | Debian 13's `pdns-server` reads `/etc/powerdns/pdns.d/` | `netcore.yml` |
+| 6 | The iDRAC accepts a 3DES/SHA-1 PKCS#12 through `DelliDRACCardService.ImportSSLCertificate` | `idrac_cert.yml` |
+| 7 | nftables works inside the unprivileged runner container | `semaphore_proxy_only` |
+| 8 | Semaphore's `/schedules` API takes `cron_format` and `template_id` | The seeded daily `idrac-cert` schedule |
