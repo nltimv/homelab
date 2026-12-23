@@ -123,6 +123,10 @@ An etcd snapshot is the cluster's objects, not the contents of its volumes.
 - **etcd is bootstrapped once.** The job looks for data on every control-plane
   node first and stops if one does not answer, so a replaced node joins the
   existing cluster rather than starting a second one.
+- **Pods get `10.244.0.0/16` and services `10.245.0.0/16`**, both outside the
+  network's `10.100.0.0/16`. Talos leaves addresses in these ranges out when it
+  picks a node's own, so an overlap keeps etcd and the kubelet from starting.
+  Changing them afterwards means building the cluster again.
 - **Cilium is in the machine config**, minimal, with KubePrism as its API
   endpoint, so nodes become Ready on their own. `talosctl upgrade-k8s` applies
   this copy again. Once stage 3's `HelmRelease` owns Cilium, the version and

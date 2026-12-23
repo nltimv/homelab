@@ -12,6 +12,12 @@ kubernetesVersion: "${kubernetesVersion}"
 # The Talos VIP: whichever control-plane node holds it answers here.
 endpoint: https://10.100.20.10:6443
 
+# Kubernetes's own ranges, which must lie outside the network's supernet
+# (10.100.0.0/16). The default for services, 10.96.0.0/12, contains it, and Talos
+# then finds no address left on a node for etcd and the kubelet to use.
+clusterPodNets: [10.244.0.0/16]
+clusterSvcNets: [10.245.0.0/16]
+
 allowSchedulingOnControlPlanes: false
 
 # Cilium is the CNI and replaces kube-proxy. It is part of the machine config

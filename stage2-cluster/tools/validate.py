@@ -56,6 +56,15 @@ def main() -> int:
         check(nic["routes"] == [{"network": "0.0.0.0/0", "gateway": vlan["svi"]}], f"{name}: the gateway is not {vlan['svi']}")
         check((nic.get("vip") or {}).get("ip") == (vip if node["controlPlane"] else None), f"{name}: wrong VIP")
 
+    # Not left to the defaults: an overlap keeps etcd and the kubelet from starting.
+    ranges = {"the supernet": [network["supernet"]], "the VPN": [network["vpn"]["subnet"]],
+              "clusterPodNets": talconfig.get("clusterPodNets", []), "clusterSvcNets": talconfig.get("clusterSvcNets", [])}
+    ranges = {name: [ipaddress.ip_network(r) for r in values] for name, values in ranges.items()}
+    for name in ("clusterPodNets", "clusterSvcNets"):
+        check(ranges[name], f"talconfig.yaml does not set {name}")
+        for other, values in ranges.items():
+            check(other == name or not any(a.overlaps(b) for a in ranges[name] for b in values), f"{name} overlaps {other}")
+
     minor = lambda v: v.lstrip("v").split(".")[:2]
     check(minor(versions["talosVersion"]) == minor(tools["talosctl"]),
           f"talenv.yaml has Talos {versions['talosVersion']}, the runner talosctl {tools['talosctl']}")
