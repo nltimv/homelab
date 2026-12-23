@@ -1,0 +1,49 @@
+---
+# Start etcd, exactly once per cluster: only when no control-plane node holds
+# any data. With restore_from, from a snapshot instead of empty.
+
+- name: bootstrap | every control-plane node runs its config
+  ansible.builtin.import_tasks: probe.yml
+
+- name: bootstrap | all of them answered
+  ansible.builtin.assert:
+    that: stage2_cp | map('extract', stage2_state) | reject('equalto', 'configured') | list | length == 0
+    fail_msg: "Not every control-plane node came up with its config: {{ stage2_state }}"
+    quiet: true
+
+- name: bootstrap | is there data by now
+  ansible.builtin.import_tasks: etcd_state.yml
+
+- name: bootstrap | a restore needs an empty cluster
+  ansible.builtin.assert:
+    that: not stage2_has_data or restore_from | default('') == ''
+    fail_msg: >-
+      This cluster already has data, so nothing was restored. Restoring replaces
+      it: run stage2-destroy first, then this job with restore_from again.
+    quiet: true
+
+- name: bootstrap | start etcd
+  when: not stage2_has_data
+  block:
+    - name: bootstrap | the snapshot to restore
+      ansible.builtin.include_tasks: restore_snapshot.yml
+      when: restore_from | default('') != ''
+
+    # Refused until the node's clock is set and its disks are ready. Refused as
+    # AlreadyExists when an earlier try did get through.
+    - name: bootstrap | {{ stage2_cp[0] }}
+      ansible.builtin.command:
+        argv: >-
+          {{ ['talosctl', '-e', stage2_cp[0], '-n', stage2_cp[0], 'bootstrap']
+             + (['--recover-from=' ~ stage2_work ~ '/restore.snapshot'] if restore_from | default('') else []) }}
+      environment: "{{ stage2_env }}"
+      register: bootstrap_run
+      until: bootstrap_run.rc == 0 or 'AlreadyExists' in bootstrap_run.stderr
+      retries: 30
+      delay: 10
+      changed_when: bootstrap_run.rc == 0
+  always:
+    - name: bootstrap | remove the decrypted snapshot
+      ansible.builtin.file:
+        path: "{{ stage2_work }}/restore.snapshot"
+        state: absent

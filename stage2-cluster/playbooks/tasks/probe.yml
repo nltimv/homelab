@@ -1,0 +1,27 @@
+---
+# Which nodes run with this cluster's config, and which wait in maintenance
+# mode for one. Sets stage2_state: {address: configured | maintenance | none}.
+#
+#   probe_retries   how often to try a node that answers neither way
+
+- name: probe | each node
+  ansible.builtin.shell: |
+    if timeout 20 talosctl -e {{ item }} -n {{ item }} version >/dev/null 2>&1; then echo configured
+    elif timeout 20 talosctl -n {{ item }} version --insecure >/dev/null 2>&1; then echo maintenance
+    else echo none; fi
+  environment: "{{ stage2_env }}"
+  loop: "{{ stage2_cp + stage2_workers }}"
+  register: probe
+  until: probe.stdout != 'none'
+  retries: "{{ probe_retries | default(stage2_boot_retries) }}"
+  delay: "{{ stage2_retry_delay }}"
+  changed_when: false
+  failed_when: false
+
+- name: probe | keep it
+  ansible.builtin.set_fact:
+    stage2_state: "{{ dict(probe.results | map(attribute='item') | zip(probe.results | map(attribute='stdout'))) }}"
+
+- name: probe | the nodes
+  ansible.builtin.debug:
+    var: stage2_state

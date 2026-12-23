@@ -1,18 +1,21 @@
 name: stage1-bootstrap
 
-# Stage 1 reads stage 0's network.yml, so a change to either re-checks it.
+# Stage 1 reads stage 0's network.yml and stage 2's jobs.yml, so a change to any
+# of them re-checks it.
 on:
   push:
     paths:
       - "stage1-bootstrap/**"
       - "stage0-network/group_vars/all/network.yml"
       - "stage0-network/filter_plugins/**"
+      - "stage2-cluster/jobs.yml"
       - ".github/workflows/stage1.yml"
   pull_request:
     paths:
       - "stage1-bootstrap/**"
       - "stage0-network/group_vars/all/network.yml"
       - "stage0-network/filter_plugins/**"
+      - "stage2-cluster/jobs.yml"
       - ".github/workflows/stage1.yml"
 
 jobs:

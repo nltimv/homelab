@@ -1,0 +1,41 @@
+---
+# Talos upgrades are A/B: a node that does not come up on the new image boots
+# the old one again, and the version check at the end says so.
+
+- name: "upgrade | {{ this_node.hostname }}: what it runs"
+  ansible.builtin.shell: |
+    set -o pipefail
+    talosctl -e {{ this_node.ipAddress }} -n {{ this_node.ipAddress }} version | sed -n '/^Server/,$s/.*Tag: *//p'
+    talosctl -e {{ this_node.ipAddress }} -n {{ this_node.ipAddress }} get extensions -o json \
+      | jq -r 'select(.spec.metadata.name == "schematic") | .spec.metadata.version'
+  args:
+    executable: /bin/bash
+  environment: "{{ stage2_env }}"
+  register: upgrade_before
+  changed_when: false
+
+- name: "upgrade | {{ this_node.hostname }}: to {{ stage2_versions.talosVersion }}"
+  when: upgrade_before.stdout_lines != [stage2_versions.talosVersion, stage2_schematic]
+  block:
+    # Drains the node, reboots it into the new image and waits. Asked through a
+    # control-plane node that stays up.
+    - name: "upgrade | {{ this_node.hostname }}: drain, upgrade, reboot"
+      ansible.builtin.command:
+        argv: [talosctl, -e, "{{ stage2_cp | difference([this_node.ipAddress]) | first }}", -n, "{{ this_node.ipAddress }}",
+               upgrade, --image, "{{ stage2_installer }}", --wait, --progress, plain]
+      environment: "{{ stage2_env }}"
+      changed_when: true
+
+    - name: "upgrade | {{ this_node.hostname }}: healthy before the next one"
+      ansible.builtin.include_tasks: health.yml
+
+    - name: "upgrade | {{ this_node.hostname }}: it runs the new version"
+      ansible.builtin.shell: |
+        set -o pipefail
+        talosctl -e {{ this_node.ipAddress }} -n {{ this_node.ipAddress }} version | sed -n '/^Server/,$s/.*Tag: *//p'
+      args:
+        executable: /bin/bash
+      environment: "{{ stage2_env }}"
+      register: upgrade_after
+      changed_when: false
+      failed_when: upgrade_after.stdout | trim != stage2_versions.talosVersion

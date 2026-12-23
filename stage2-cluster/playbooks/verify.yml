@@ -1,0 +1,93 @@
+---
+# The stage 2 exit criteria against the running cluster. Changes nothing.
+# Scheduled weekly in Semaphore, which is also the certificate expiry check.
+
+- name: Verify
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars.yml]
+  vars:
+    verify_min_cert_days: 30
+  tasks:
+    - name: Secrets and machine configs
+      ansible.builtin.import_tasks: tasks/prepare.yml
+
+    - name: Credentials, from the running cluster
+      ansible.builtin.import_tasks: tasks/kubeconfig.yml
+
+    - name: Talos calls the cluster healthy
+      ansible.builtin.import_tasks: tasks/health.yml
+      vars:
+        stage2_health_timeout: 3m
+
+    - name: The nodes, through the API server on the VIP
+      ansible.builtin.command:
+        argv: [kubectl, get, nodes, -o, json]
+      environment: "{{ stage2_env }}"
+      register: verify_nodes
+      changed_when: false
+
+    - name: Exactly the nodes in talconfig.yaml, Ready, on the versions in talenv.yaml
+      ansible.builtin.assert:
+        that:
+          - live | map(attribute='metadata.name') | sort == stage2_nodes | map(attribute='hostname') | sort
+          - live | map(attribute='status.conditions') | flatten | selectattr('type', 'equalto', 'Ready') | rejectattr('status', 'equalto', 'True') | list | length == 0
+          - live | map(attribute='status.nodeInfo.kubeletVersion') | unique == [stage2_versions.kubernetesVersion]
+          - live | map(attribute='status.nodeInfo.osImage') | reject('search', stage2_versions.talosVersion | regex_escape) | list | length == 0
+        fail_msg: >-
+          {% for n in live %}{{ n.metadata.name }}: {{ n.status.nodeInfo.osImage }}, kubelet {{ n.status.nodeInfo.kubeletVersion }},
+          Ready={{ (n.status.conditions | selectattr('type', 'equalto', 'Ready') | first).status }}. {% endfor %}
+        quiet: true
+      vars:
+        live: "{{ (verify_nodes.stdout | from_json)['items'] }}"
+
+    - name: Cilium runs everywhere, and nothing installed kube-proxy
+      ansible.builtin.shell: |
+        set -e
+        kubectl -n kube-system rollout status daemonset/cilium --timeout=1m
+        test -z "$(kubectl -n kube-system get daemonset kube-proxy --ignore-not-found -o name)"
+      environment: "{{ stage2_env }}"
+      changed_when: false
+
+    - name: Every control-plane node is a healthy etcd member
+      ansible.builtin.command:
+        argv: [talosctl, -e, "{{ item }}", -n, "{{ item }}", etcd, status]
+      environment: "{{ stage2_env }}"
+      loop: "{{ stage2_cp }}"
+      changed_when: false
+
+    - name: Certificates are valid for another {{ verify_min_cert_days }} days
+      ansible.builtin.shell: |
+        set -eo pipefail
+        for ip in {{ stage2_cp | join(' ') }}; do
+          openssl s_client -connect "$ip:6443" </dev/null 2>/dev/null | openssl x509 -noout -checkend {{ verify_min_cert_days * 86400 }} \
+            || { echo "$ip: the API server certificate expires soon"; exit 1; }
+        done
+        kubectl config view --raw -o jsonpath='{.users[0].user.client-certificate-data}' | base64 -d \
+          | openssl x509 -noout -checkend {{ verify_min_cert_days * 86400 }} || { echo "the admin kubeconfig expires soon"; exit 1; }
+      args:
+        executable: /bin/bash
+      environment: "{{ stage2_env }}"
+      changed_when: false
+
+    - name: Flux reconciles this repo and can read homelab-secrets
+      ansible.builtin.shell: |
+        set -e
+        kubectl -n flux-system wait --for=condition=Ready --timeout=2m kustomizations.kustomize.toolkit.fluxcd.io/flux-system
+        kubectl -n flux-system wait --for=condition=Ready --timeout=2m gitrepositories.source.toolkit.fluxcd.io --all
+      environment: "{{ stage2_env }}"
+      changed_when: false
+
+    - name: The snapshots here
+      ansible.builtin.find:
+        paths: "{{ stage2_snapshots }}"
+        patterns: "etcd-*.snapshot.age"
+        age: -2d
+      register: verify_snapshots
+
+    - name: One is less than two days old
+      ansible.builtin.assert:
+        that: verify_snapshots.matched > 0
+        fail_msg: "No etcd snapshot from the last two days in {{ stage2_snapshots }}. Run stage2-etcd-snapshot."
+        quiet: true

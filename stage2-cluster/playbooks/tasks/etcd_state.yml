@@ -1,0 +1,21 @@
+---
+# Does any control-plane node hold etcd data? Sets stage2_has_data. Only
+# trustworthy when every configured control-plane node answered, so it fails
+# rather than guess: bootstrapping a second etcd next to a live one is the one
+# mistake that cannot be undone.
+
+- name: etcd | look for data on each configured control-plane node
+  ansible.builtin.command:
+    argv: [talosctl, -e, "{{ item }}", -n, "{{ item }}", ls, /var/lib/etcd]
+  environment: "{{ stage2_env }}"
+  loop: "{{ stage2_cp | select('in', stage2_state.keys()) | list }}"
+  when: stage2_state[item] == 'configured'
+  register: etcd_ls
+  until: etcd_ls.rc == 0 or 'no such file' in etcd_ls.stderr
+  retries: 30
+  delay: 10
+  changed_when: false
+
+- name: etcd | keep the answer
+  ansible.builtin.set_fact:
+    stage2_has_data: "{{ etcd_ls.results | rejectattr('skipped', 'defined') | map(attribute='stdout') | select('search', '(?m)\\bmember\\b') | list | length > 0 }}"

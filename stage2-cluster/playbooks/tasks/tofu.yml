@@ -1,0 +1,88 @@
+---
+# Plan the VMs and, with tofu_apply, make them so.
+#
+#   tofu_apply     false: only show the plan
+#   tofu_replace   hostname of a node to destroy and create again
+#   tofu_destroy   true: plan the removal of everything instead
+#
+# A plan that would delete a VM stops here unless that is the node being
+# replaced, everything is being destroyed, or confirm=delete-vm.
+
+- name: tofu | the Proxmox token
+  ansible.builtin.command:
+    argv: [sops, decrypt, --output-type, json, "{{ stage2_secrets }}/stage1-bootstrap/pve-api-tokens/tofu.sops.yml"]
+  environment: "{{ stage2_env }}"
+  register: tofu_token
+  changed_when: false
+  no_log: true
+
+- name: tofu | its environment
+  ansible.builtin.set_fact:
+    stage2_tofu_env:
+      PROXMOX_VE_ENDPOINT: "{{ stage2_pve_url }}"
+      PROXMOX_VE_API_TOKEN: "{{ (tofu_token.stdout | from_json).token_id }}={{ (tofu_token.stdout | from_json).token_secret }}"
+      TF_DATA_DIR: "{{ stage2_work }}/tofu"
+      TF_IN_AUTOMATION: "1"
+      TF_CLI_ARGS: -no-color
+  no_log: true
+
+- name: tofu | init
+  ansible.builtin.command:
+    argv: [tofu, init, -input=false, -reconfigure, "-backend-config=path={{ stage2_tofu_state }}"]
+    chdir: "{{ stage2_dir }}/tofu"
+  environment: "{{ stage2_tofu_env }}"
+  changed_when: false
+
+- name: tofu | plan
+  ansible.builtin.command:
+    argv: >-
+      {{ ['tofu', 'plan', '-input=false', '-detailed-exitcode', '-out=' ~ stage2_work ~ '/tofu.plan',
+          '-var=image_url=' ~ stage2_image_url,
+          '-var=image_name=talos-' ~ stage2_versions.talosVersion ~ '-' ~ stage2_schematic[:12] ~ '.qcow2']
+         + (['-destroy'] if tofu_destroy | default(false) else [])
+         + (['-replace=proxmox_virtual_environment_vm.node["' ~ tofu_replace ~ '"]'] if tofu_replace | default('') else []) }}
+    chdir: "{{ stage2_dir }}/tofu"
+  environment: "{{ stage2_tofu_env }}"
+  register: tofu_plan
+  changed_when: tofu_plan.rc == 2
+  failed_when: tofu_plan.rc not in [0, 2]
+
+- name: tofu | what it would do
+  ansible.builtin.debug:
+    msg: "{{ tofu_plan.stdout_lines }}"
+
+- name: tofu | read the plan back
+  ansible.builtin.command:
+    argv: [tofu, show, -json, "{{ stage2_work }}/tofu.plan"]
+    chdir: "{{ stage2_dir }}/tofu"
+  environment: "{{ stage2_tofu_env }}"
+  register: tofu_plan_json
+  changed_when: false
+  no_log: true
+
+- name: tofu | nodes it would delete
+  ansible.builtin.set_fact:
+    tofu_deletes: >-
+      {{ (tofu_plan_json.stdout | from_json).resource_changes | default([])
+         | selectattr('type', 'equalto', 'proxmox_virtual_environment_vm')
+         | selectattr('change.actions', 'contains', 'delete')
+         | map(attribute='index') | list }}
+
+- name: tofu | no node is deleted by surprise
+  ansible.builtin.assert:
+    that: >-
+      tofu_destroy | default(false) or confirm | default('') == 'delete-vm'
+      or tofu_deletes | difference([tofu_replace | default('')]) | length == 0
+    fail_msg: >-
+      This plan deletes {{ tofu_deletes | join(', ') }}. To rebuild one node use
+      the stage2-replace job. If the deletion is what you want (a node taken out
+      of talconfig.yaml), run this job again with confirm = delete-vm.
+    quiet: true
+
+- name: tofu | apply
+  ansible.builtin.command:
+    argv: [tofu, apply, -input=false, "{{ stage2_work }}/tofu.plan"]
+    chdir: "{{ stage2_dir }}/tofu"
+  environment: "{{ stage2_tofu_env }}"
+  when: tofu_apply | default(false) and tofu_plan.rc == 2
+  changed_when: true

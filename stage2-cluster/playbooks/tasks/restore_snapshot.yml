@@ -1,0 +1,26 @@
+---
+# restore_from is a file name in the snapshot directory, or `latest`.
+- name: restore | the snapshots here
+  ansible.builtin.find:
+    paths: "{{ stage2_snapshots }}"
+    patterns: "etcd-*.snapshot.age"
+  register: restore_files
+
+- name: restore | the one asked for
+  ansible.builtin.set_fact:
+    restore_file: >-
+      {{ (restore_files.files | map(attribute='path') | sort | last | default(''))
+         if restore_from == 'latest' else stage2_snapshots ~ '/' ~ (restore_from | basename) }}
+
+- name: restore | it exists
+  ansible.builtin.assert:
+    that: restore_file in restore_files.files | map(attribute='path')
+    fail_msg: >-
+      No such snapshot: {{ restore_from }}. There are:
+      {{ restore_files.files | map(attribute='path') | map('basename') | sort | join(', ') or 'none' }}
+    quiet: true
+
+- name: restore | decrypt {{ restore_file | basename }}
+  ansible.builtin.command:
+    argv: [age, --decrypt, --identity, "{{ stage2_age_key }}", --output, "{{ stage2_work }}/restore.snapshot", "{{ restore_file }}"]
+  changed_when: false

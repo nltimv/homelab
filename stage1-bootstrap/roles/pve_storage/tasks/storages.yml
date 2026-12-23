@@ -50,6 +50,16 @@
     (storage_by_id[item].blocksize | default('') | lower) != (pve_zfs_blocksize | lower)
   changed_when: true
 
+# Stage 2's OpenTofu downloads the Talos disk image here and creates VMs from
+# it. Proxmox does not allow that content type on a storage by default.
+- name: storage | {{ pve_image_storage }} accepts disk images to import
+  ansible.builtin.command:
+    argv: [pvesm, set, "{{ pve_image_storage }}", --content, "{{ (image_content + ['import']) | join(',') }}"]
+  vars:
+    image_content: "{{ storage_by_id[pve_image_storage].content | split(',') }}"
+  when: "'import' not in image_content"
+  changed_when: true
+
 - name: storage | list existing volumes with their volblocksize
   ansible.builtin.command:
     argv: [zfs, get, -H, -p, -t, volume, -o, "name,value", volblocksize, "{{ pve_ssd_pool }}", "{{ pve_hdd_pool }}", -r]

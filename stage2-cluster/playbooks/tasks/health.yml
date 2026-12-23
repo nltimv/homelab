@@ -1,0 +1,11 @@
+---
+# Talos's own cluster check: etcd, the control plane, kubelets, and every node
+# Ready. Waits for it to pass.
+- name: health | wait until the cluster is healthy
+  ansible.builtin.command:
+    argv: [talosctl, -e, "{{ stage2_cp | join(',') }}", -n, "{{ health_via | default(stage2_cp[0]) }}", health,
+           --control-plane-nodes, "{{ stage2_cp | join(',') }}",
+           --worker-nodes, "{{ stage2_workers | join(',') }}",
+           --wait-timeout, "{{ stage2_health_timeout }}"]
+  environment: "{{ stage2_env }}"
+  changed_when: false

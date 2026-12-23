@@ -1,0 +1,59 @@
+---
+# Give every node its rendered config: new ones over the maintenance API, then
+# running ones whose config differs, one at a time with a health check between.
+
+- name: configure | which nodes are up
+  ansible.builtin.import_tasks: probe.yml
+
+- name: configure | every node answers
+  ansible.builtin.assert:
+    that: "'none' not in stage2_state.values()"
+    fail_msg: >-
+      No answer from {{ stage2_state | dict2items | selectattr('value', 'equalto', 'none') | map(attribute='key') | join(', ') }}:
+      neither with this cluster's credentials nor in maintenance mode. Look at the
+      VM's console in Proxmox. A node still configured by a cluster with other
+      secrets has to be recreated (stage2-replace).
+    quiet: true
+
+- name: configure | is there a cluster already
+  ansible.builtin.import_tasks: etcd_state.yml
+
+# Machine configs carry the Kubernetes version. Applying a new one node by
+# node would skip everything `talosctl upgrade-k8s` does to make that safe.
+- name: configure | the Kubernetes version the control plane runs
+  ansible.builtin.shell: |
+    set -o pipefail
+    talosctl -e {{ item }} -n {{ item }} get machineconfig v1alpha1 -o yaml | grep -oE 'kube-apiserver:v[0-9.]+' | sort -u | head -1 | cut -d: -f2
+  args:
+    executable: /bin/bash
+  environment: "{{ stage2_env }}"
+  loop: "{{ stage2_cp }}"
+  when: stage2_has_data and stage2_state[item] == 'configured'
+  register: configure_k8s
+  changed_when: false
+
+- name: configure | it is not changed from here
+  ansible.builtin.assert:
+    that: configure_k8s.results | rejectattr('skipped', 'defined') | map(attribute='stdout') | difference([stage2_versions.kubernetesVersion]) | length == 0
+    fail_msg: >-
+      The cluster runs Kubernetes {{ configure_k8s.results | rejectattr('skipped', 'defined') | map(attribute='stdout') | unique | join(', ') }}
+      and talenv.yaml says {{ stage2_versions.kubernetesVersion }}. Run the stage2-upgrade job.
+    quiet: true
+
+- name: configure | new nodes
+  ansible.builtin.command:
+    argv: [talosctl, -n, "{{ item.ipAddress }}", apply-config, --insecure,
+           --file, "{{ stage2_config }}/{{ stage2_cluster }}-{{ item.hostname }}.yaml"]
+  loop: "{{ stage2_nodes }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  when: stage2_state[item.ipAddress] == 'maintenance'
+  changed_when: true
+
+- name: configure | running nodes, one at a time
+  ansible.builtin.include_tasks: configure_node.yml
+  loop: "{{ stage2_nodes }}"
+  loop_control:
+    loop_var: this_node
+    label: "{{ this_node.hostname }}"
+  when: stage2_state[this_node.ipAddress] == 'configured'

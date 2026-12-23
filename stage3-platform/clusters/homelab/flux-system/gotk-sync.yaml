@@ -1,0 +1,25 @@
+# Flux reconciles this directory's parent, clusters/homelab, from main. The
+# repo is public, so reading it needs no credentials.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: flux-system
+  namespace: flux-system
+spec:
+  interval: 1m0s
+  ref:
+    branch: main
+  url: https://github.com/nltimv/homelab.git
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: flux-system
+  namespace: flux-system
+spec:
+  interval: 10m0s
+  path: ./stage3-platform/clusters/homelab
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

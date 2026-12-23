@@ -1,0 +1,31 @@
+---
+# The loop variable is not called `node`: stage2-replace gets an extra var of
+# that name, which would win over it.
+- name: "configure | {{ this_node.hostname }}: compare"
+  ansible.builtin.command:
+    argv: [talosctl, -e, "{{ this_node.ipAddress }}", -n, "{{ this_node.ipAddress }}", apply-config, --dry-run,
+           --file, "{{ stage2_config }}/{{ stage2_cluster }}-{{ this_node.hostname }}.yaml"]
+  environment: "{{ stage2_env }}"
+  register: configure_diff
+  changed_when: false
+  no_log: true          # the diff can hold keys
+
+- name: "configure | {{ this_node.hostname }}: apply the difference"
+  ansible.builtin.command:
+    argv: [talosctl, -e, "{{ this_node.ipAddress }}", -n, "{{ this_node.ipAddress }}", apply-config,
+           --file, "{{ stage2_config }}/{{ stage2_cluster }}-{{ this_node.hostname }}.yaml"]
+  environment: "{{ stage2_env }}"
+  register: configure_apply
+  when: "'No changes.' not in configure_diff.stdout ~ configure_diff.stderr"
+  changed_when: true
+
+# Talos reboots by itself when the change needs it; give that a moment to
+# start, so the health check does not pass just before.
+- name: "configure | {{ this_node.hostname }}: let a reboot begin"
+  ansible.builtin.pause:
+    seconds: "{{ stage2_reboot_grace }}"
+  when: configure_apply is changed and stage2_has_data
+
+- name: "configure | {{ this_node.hostname }}: healthy before the next one"
+  ansible.builtin.include_tasks: health.yml
+  when: configure_apply is changed and stage2_has_data
