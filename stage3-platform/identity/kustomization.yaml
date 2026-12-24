@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: authentik
+resources:
+  - authentik.yaml
+  - route.yaml
+configMapGenerator:
+  - name: authentik-blueprints
+    files:
+      - blueprints/groups.yaml
+      - blueprints/login.yaml
+generatorOptions:
+  # The same name after a change, so that authentik sees the files change and
+  # applies them without a restart.
+  disableNameSuffixHash: true

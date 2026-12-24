@@ -1,0 +1,70 @@
+# The one login for everything, on auth.nltimv.com. What it holds (groups, the
+# login page, and later the apps) comes from blueprints/, and the people from
+# homelab-secrets. Passwords, passkeys and sessions are in the shared PostgreSQL.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: authentik
+spec:
+  interval: 24h
+  url: https://charts.goauthentik.io
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: authentik
+spec:
+  interval: 1h
+  timeout: 15m
+  chart:
+    spec:
+      chart: authentik
+      version: 2026.11.1
+      sourceRef:
+        kind: HelmRepository
+        name: authentik
+  install:
+    strategy:
+      name: RetryOnFailure
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+  values:
+    authentik:
+      web:
+        base_url: https://auth.nltimv.com
+      postgresql:
+        host: postgres-rw.databases.svc
+    global:
+      env:
+        - name: AUTHENTIK_POSTGRESQL__USER
+          valueFrom: { secretKeyRef: { name: authentik-db, key: username } }
+        - name: AUTHENTIK_POSTGRESQL__PASSWORD
+          valueFrom: { secretKeyRef: { name: authentik-db, key: password } }
+        - name: AUTHENTIK_SECRET_KEY
+          valueFrom: { secretKeyRef: { name: authentik-keys, key: secret-key } }
+        # For the first start, which makes the user akadmin. Without it, whoever
+        # opens the site first could choose that password.
+        - name: AUTHENTIK_BOOTSTRAP_PASSWORD
+          valueFrom: { secretKeyRef: { name: authentik-keys, key: bootstrap-password } }
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+    blueprints:
+      configMaps: [authentik-blueprints]
+      secrets: [authentik-people]
+    server:
+      containerSecurityContext: &locked
+        allowPrivilegeEscalation: false
+        capabilities: { drop: [ALL] }
+      resources: &resources
+        requests: { cpu: 100m, memory: 768Mi }
+        limits: { memory: 2Gi }
+    worker:
+      containerSecurityContext: *locked
+      resources: *resources
+    # Only for outposts that authentik deploys by itself. There are none.
+    serviceAccount:
+      create: false

@@ -1,5 +1,6 @@
-# Internal names: Let's Encrypt, proven with a DNS record in nltimv.net at
-# Cloudflare, so nothing has to be reachable from outside.
+# Internal names, and public ones that are answered inside as well: Let's Encrypt,
+# proven with a DNS record at Cloudflare, so nothing has to be reachable from
+# outside.
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:
@@ -16,7 +17,7 @@ spec:
               name: cloudflare-api-token
               key: api-token
         selector:
-          dnsZones: [nltimv.net]
+          dnsZones: [nltimv.net, nltimv.com]
 ---
 # Public names: only Cloudflare connects to the external Gateway, and it trusts
 # its own CA. Browsers see Cloudflare's certificate.

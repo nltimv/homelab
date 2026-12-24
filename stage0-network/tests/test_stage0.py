@@ -100,6 +100,14 @@ check(
     "forwarding the internet to the internal gateway is rejected",
 )
 check(
+    not validate_model(mutate(**{"split_dns.0.gateway": "nonexistent"})),
+    "a public name answered inside by a gateway that does not exist is rejected",
+)
+check(
+    not validate_model(mutate(**{"split_dns.0.name": "auth.example"})),
+    "a public name answered inside that is not one label is rejected",
+)
+check(
     not validate_model(mutate(**{"infra_hosts.pve.ip": "10.100.20.41"})),
     "a named host in the wrong VLAN is rejected",
 )

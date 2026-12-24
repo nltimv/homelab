@@ -38,3 +38,22 @@
   notify:
     - opnsense object changed
     - opnsense reload unbound
+
+# Unbound then has no other records for such a name either (it answers that
+# there are none), so a browser is not pointed at Cloudflare after all.
+- name: opnsense | public names that are answered inside
+  oxlorg.opnsense.unbound_host:
+    hostname: "{{ item.name }}"
+    domain: "{{ site.public_domain }}"
+    record_type: A
+    value: "{{ (vlans | selectattr('gateways', 'defined') | map(attribute='gateways') | combine)[item.gateway] }}"
+    description: "{{ opnsense_marker }} - {{ item.description | default(item.name) }}"
+    match_fields: [hostname, domain, record_type]
+    state: present
+    enabled: true
+  loop: "{{ split_dns | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}.{{ site.public_domain }}"
+  notify:
+    - opnsense object changed
+    - opnsense reload unbound

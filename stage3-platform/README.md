@@ -20,7 +20,7 @@ to `main` is a deployment.
 ## Layout
 
 ```
-clusters/homelab/            what Flux reconciles, in which order (infrastructure, observability, databases, apps)
+clusters/homelab/            what Flux reconciles, in which order (infrastructure, observability, databases, identity, apps)
   flux-system/               Flux itself, and the source and Kustomization for this repo
   homelab-secrets.yaml       the private repo as a second source
 infrastructure/base/         namespaces
@@ -30,10 +30,13 @@ observability/controllers/   VictoriaMetrics, Alertmanager, Grafana, Loki, Alloy
 observability/configs/       what is measured, alert rules, dashboards, Grafana's address
 databases/controllers/       CloudNativePG and its backup plugin
 databases/configs/           the PostgreSQL cluster, its backups, a file per app's database
+identity/                    authentik, the single sign-on, and its address
+identity/blueprints/         what is in authentik: the groups and the login page
 apps/                        one directory per app; hello is the smallest example
-tools/                       make_secrets.py, validate.py, verify.py, restore_drill.py
+tools/                       make_secrets.py, validate.py, verify.py, login_link.py, restore_drill.py
 tests/                       everything applied to a throwaway API server; made-up measurements for the
-                             alert rules; a restore in a throwaway cluster
+                             alert rules; authentik with everything in identity/; a restore in a
+                             throwaway cluster
 ```
 
 ## Before the first rollout
@@ -45,7 +48,7 @@ tests/                       everything applied to a throwaway API server; made-
 
    | Token | Permissions | Zone |
    |---|---|---|
-   | cert-manager | Zone Read, DNS Edit | `nltimv.net` |
+   | cert-manager | Zone Read, DNS Edit | `nltimv.net` and `nltimv.com` |
    | origin-ca-issuer | SSL and Certificates Edit | `nltimv.com` |
    | external-dns | Zone Read, DNS Edit | `nltimv.com` |
 
@@ -64,6 +67,7 @@ tests/                       everything applied to a throwaway API server; made-
      All Bucket Names* ticked.
 
    `task stage3:secrets` asks for the bucket's name and endpoint, and the key.
+   It also asks who can log in: a user name, a name and an email address each.
 
 2. **The NAS.** `task stage1:nas` makes the directory Nextcloud keeps its files
    in.
@@ -73,10 +77,11 @@ tests/                       everything applied to a throwaway API server; made-
    *Private Domains*, see the stage 1 README.
 5. **Public names.** In Cloudflare, `nltimv.com` > SSL/TLS > *Full (strict)*.
    Then `task stage0:apply:router` opens port 443, to Cloudflare's addresses
-   only. Without this step everything internal works and nothing is public.
+   only, and makes `auth.nltimv.com` resolve to the internal Gateway at home.
+   Without this step nothing is public, and single sign-on is not reachable.
 
 `task stage3:verify` checks the result: Flux, certificates, Gateways, the hello
-page, monitoring, PostgreSQL and its backups, Nextcloud, and a pod writing to each kind of storage. `-- --public` adds
+page, monitoring, PostgreSQL and its backups, Nextcloud, single sign-on, and a pod writing to each kind of storage. `-- --public` adds
 the way in through Cloudflare, `-- --test-alert` sends an alert to your mailbox.
 
 ## Monitoring
@@ -109,6 +114,7 @@ the *Alertmanager* data source selected.
 | ServerHardwareUnhealthy, DriveWearingOut | the iDRAC reports a part as not healthy, or an SSD with under 10% life left |
 | ProxmoxNotReporting, HardwareNotReporting | one of those two sources is silent |
 | FluxNotReady | something in Git does not reach the cluster |
+| AuthentikDown, AuthentikWorkerDown | nobody can log in with single sign-on, or changes to it are not applied |
 | PostgresDown, PostgresCopyMissing | there is no PostgreSQL, or one of its three instances is missing |
 | PostgresChangesNotBackedUp, PostgresBackupTooOld | changes do not reach the bucket, or there was no full backup for 36 hours |
 | CertificateNotReady, CertificateExpiresSoon | a certificate is not issued, or was not renewed two weeks before its end |
@@ -175,6 +181,61 @@ After a mistake in the data, or when the cluster is gone altogether:
    backup under the new name.
 
 These lines can stay: they are only read when the cluster is made.
+
+## Single sign-on
+
+authentik, on <https://auth.nltimv.com>, both at home and from the internet. A
+login is a passkey, or a password and a code from an authenticator app.
+
+| | Where |
+|---|---|
+| Groups, the login page | `identity/blueprints/` |
+| Who there is, and in which group | the Secret `authentik-people`, in homelab-secrets because this repo is public |
+| Passwords, passkeys, sessions, the log of who did what | PostgreSQL, so in its backups |
+
+| Group | For |
+|---|---|
+| `infra-admins` | the machinery: Grafana, Proxmox, the cluster |
+| `household` | the apps everyone at home uses |
+
+authentik applies what changes in Git by itself, within the hour. Something
+changed in its web interface is put back only when its blueprint changes, so
+change it in Git.
+
+**It is never the only way in.** Everything keeps a login of its own that works
+without authentik, and without the cluster.
+
+### People
+
+```sh
+sops stage3-platform/identity/authentik-people.yaml     # in homelab-secrets
+```
+
+Copy an entry to add someone. Then commit and push, and once authentik has it:
+
+```sh
+task stage3:login-link -- <user name>
+```
+
+That prints a link that logs in as that person, once, within the hour. There they
+choose a password and add a passkey, under *Settings*. The same goes for someone
+who lost both. Chat apps that preview a link use it up; send it by mail, or open
+it together.
+
+To remove someone, put `state: absent` in their entry, next to `model`. Only
+taking the entry out leaves the account as it is.
+
+### The administrator
+
+`akadmin` is the one account that manages authentik itself, for looking at the log
+and for repairs. The password:
+
+```sh
+kubectl -n authentik get secret authentik-keys -o jsonpath='{.data.bootstrap-password}' | base64 -d
+```
+
+It asks for a second factor at the first login. Log in once right after the
+installation, and set it up. If that is lost, `task stage3:login-link -- akadmin`.
 
 ## Nextcloud
 
@@ -269,6 +330,12 @@ there, and copy the entry `nextcloud-db` in `tools/make_secrets.py`.
   home address and follow it when it changes.
 - **Proxmox CSI snapshots are off.** They are experimental, need `root@pam`
   rather than an API token, and are full copies.
+- **`auth.nltimv.com` is on both Gateways.** At home the router's DNS gives the
+  internal one (`split_dns` in `network.yml`), so logging in to Proxmox does not
+  need Cloudflare or the internet. The name has to be the same everywhere, because
+  apps send browsers to it and a passkey belongs to one name.
+- **Nothing waits for `identity`.** Apps start, and keep working for who is logged
+  in, while authentik is down.
 - **A volume stays on the Proxmox host**, not on a node: it moves to whichever
   VM runs the pod. Deleting a claim deletes the disk.
 
@@ -288,6 +355,9 @@ renders every chart, and applies the result with strict validation and Talos's
 Pod Security level. No controller runs there, so whether things work is for
 `task stage3:verify`.
 
+`tests/identity.py`, a CI job of its own, starts authentik with everything in
+`identity/`, checks that it applies all of it, and tries to log in.
+
 `tests/restore.py`, a CI job of its own, runs `databases/` for real in a kind
 cluster with an S3 server that has Object Lock, and does the restore drill.
 
@@ -304,3 +374,4 @@ cluster with an S3 server that has Object Lock, and does the restore drill.
 | 7 | The mail relay accepts port 587 connections from the cluster, and `vault_alert_email` (or `from`) as sender | Alerts by mail |
 | 8 | B2 accepts uploads without a checksum header into a bucket with a default retention, and answers `HeadBucket` for a key limited to one bucket | The first backup. `kubectl -n databases logs postgres-1 -c plugin-barman-cloud` |
 | 9 | The kubelet can mount `nextcloud/data`, which root on a node may enter but not read | Nextcloud's first start |
+| 10 | Cilium serves a ListenerSet's name and certificate on the internal Gateway next to its wildcard | `auth.nltimv.com` at home. `kubectl -n authentik describe listenerset auth` |

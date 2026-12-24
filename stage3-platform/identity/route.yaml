@@ -1,0 +1,55 @@
+# auth.nltimv.com on both Gateways. From the internet it comes through Cloudflare
+# to the external one. At home the router's DNS gives the internal Gateway's
+# address (network.yml, split_dns), so logging in does not need the internet.
+#
+# The name has to be the same everywhere: apps send browsers to it, and a passkey
+# belongs to it. The internal Gateway's wildcard does not cover it, so it gets a
+# listener and a certificate here.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: auth
+spec:
+  secretName: auth-tls
+  dnsNames: [auth.nltimv.com]
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: auth
+spec:
+  parentRef: { name: internal, namespace: gateways }
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: auth.nltimv.com
+      tls:
+        certificateRefs:
+          - name: auth-tls
+      allowedRoutes:
+        namespaces: { from: Same }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: auth
+spec:
+  parentRefs:
+    - { name: external, namespace: gateways, sectionName: https }
+    - { group: gateway.networking.k8s.io, kind: ListenerSet, name: auth, sectionName: https }
+  hostnames: [auth.nltimv.com]
+  rules:
+    - filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - { name: Strict-Transport-Security, value: max-age=15552000 }
+      backendRefs:
+        - { name: authentik-server, port: 80 }
