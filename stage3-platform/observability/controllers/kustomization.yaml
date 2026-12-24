@@ -5,3 +5,4 @@ resources:
   - loki.yaml
   - alloy.yaml
   - idrac-exporter.yaml
+  - metrics-server.yaml

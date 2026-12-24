@@ -26,7 +26,7 @@ clusters/homelab/            what Flux reconciles, in which order (infrastructur
 infrastructure/base/         namespaces
 infrastructure/controllers/  Cilium, cert-manager, origin-ca-issuer, external-dns, Proxmox CSI
 infrastructure/configs/      address pools, issuers, certificates, the two Gateways
-observability/controllers/   VictoriaMetrics, Alertmanager, Grafana, Loki, Alloy, iDRAC exporter
+observability/controllers/   VictoriaMetrics, Alertmanager, Grafana, Loki, Alloy, iDRAC exporter, metrics-server
 observability/configs/       what is measured, alert rules, dashboards, Grafana's address
 databases/controllers/       CloudNativePG and its backup plugin
 databases/configs/           the PostgreSQL cluster, its backups, a file per app's database
@@ -94,6 +94,9 @@ kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-passwor
 
 The *Homelab* dashboard has the things that matter first: pool usage, what is
 firing, Flux, guests, temperatures, power and errors in the logs.
+
+metrics-server keeps no history. It answers what a node or pod uses at this
+moment, for `kubectl top` and the CPU and memory columns in k9s.
 
 Alerts of severity `warning` and `critical` are mailed, once and then daily
 until they are resolved. Silence one in Grafana under Alerting > Silences, with
