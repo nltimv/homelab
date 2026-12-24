@@ -1,0 +1,76 @@
+# The two ways in. An HTTPRoute in any namespace picks one, or both, with
+# parentRefs, and external-dns publishes its hostname in the matching zone.
+# The addresses are the servers VLAN's `gateways` in network.yml.
+
+# LAN and VPN only: <app>.internal.nltimv.net.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: internal
+  namespace: gateways
+spec:
+  gatewayClassName: cilium
+  addresses:
+    - type: IPAddress
+      value: 10.100.20.201
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: "*.internal.nltimv.net"
+      tls:
+        certificateRefs:
+          - name: internal-tls
+      allowedRoutes:
+        namespaces: { from: All }
+    # Only the redirect below.
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces: { from: Same }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: https-redirect
+  namespace: gateways
+  annotations:
+    # Not a name to publish.
+    external-dns.kubernetes.io/controller: none
+spec:
+  parentRefs:
+    - name: internal
+      sectionName: http
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+---
+# The internet, through Cloudflare: <app>.nltimv.com. The router forwards port
+# 443 here, and only from Cloudflare's addresses (stage 0, public_ingress).
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: external
+  namespace: gateways
+  annotations:
+    # What every public record points at, instead of the private address below.
+    external-dns.kubernetes.io/target: ddns.nltimv.com
+spec:
+  gatewayClassName: cilium
+  addresses:
+    - type: IPAddress
+      value: 10.100.20.200
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: "*.nltimv.com"
+      tls:
+        certificateRefs:
+          - name: external-tls
+      allowedRoutes:
+        namespaces: { from: All }

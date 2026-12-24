@@ -46,6 +46,8 @@ opnsense_manage_ddns: "{{ vault_opnsense_cloudflare_ddns_token is defined }}"
 opnsense_manage_wireguard: "{{ vault_opnsense_wireguard_private_key is defined }}"
 # What untrusted VLANs may reach on the router itself (router_access).
 opnsense_manage_router_access: "{{ router_access | default([]) | length > 0 }}"
+# Port forwards for public apps (public_ingress), from Cloudflare only.
+opnsense_manage_public_ingress: "{{ public_ingress | default([]) | length > 0 }}"
 # Internal HTTPS (network.yml `https`): ACME certificates, HAProxy and the
 # Unbound names. On as soon as the vault holds the Cloudflare ACME token.
 opnsense_manage_https: "{{ https is defined and vault_opnsense_cloudflare_acme_token is defined }}"
@@ -58,6 +60,11 @@ opnsense_marker: "stage0-network (managed)"
 # The alias holding the supernet. Rules and NAT reference it by name, so the
 # prefix is written once here and once in network.yml, nowhere else.
 opnsense_supernet_alias: homelab_supernet
+
+# The alias holding Cloudflare's own addresses. OPNsense downloads the list,
+# which Cloudflare publishes for exactly this, once a day.
+opnsense_cloudflare_alias: homelab_cloudflare
+opnsense_cloudflare_ranges: https://www.cloudflare.com/ips-v4
 
 # Kea endpoints (verify #4 in §12 — Kea replaced ISC dhcpd relatively recently
 # and both the collection and these paths lag behind it in places).

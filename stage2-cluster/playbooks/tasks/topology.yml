@@ -1,0 +1,21 @@
+---
+# Tell Kubernetes which Proxmox host the nodes are on. Proxmox CSI (stage 3)
+# creates a volume on the host in the pod's zone, so the zone has to be exactly
+# Proxmox's name for it, and the region the one in the CSI driver's Secret.
+
+- name: topology | the Proxmox host's name
+  ansible.builtin.command:
+    argv: [tofu, output, -raw, pve_node]
+    chdir: "{{ stage2_dir }}/tofu"
+  environment: "{{ stage2_tofu_env }}"
+  register: topology_host
+  changed_when: false
+
+- name: topology | label the nodes
+  ansible.builtin.command:
+    argv: [kubectl, label, nodes, --all, --overwrite,
+           "topology.kubernetes.io/region={{ stage2_cluster }}",
+           "topology.kubernetes.io/zone={{ topology_host.stdout }}"]
+  environment: "{{ stage2_env }}"
+  register: topology_labels
+  changed_when: topology_labels.stdout is search('[^t] labeled')

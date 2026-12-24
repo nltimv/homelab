@@ -20,7 +20,7 @@ container from `main`. Nothing reconciles by itself.
 talconfig.yaml      every node: the only place Talos node configuration is written
 talenv.yaml         the Talos and Kubernetes versions
 tofu/               the VMs, from talconfig.yaml's node list (bpg/proxmox)
-cilium/             values.yaml, and cilium.yaml rendered from it for the machine config
+cilium/             cilium.yaml for the machine config, rendered from stage 3's HelmRelease
 playbooks/          one playbook per job; tasks/ holds the shared steps
 jobs.yml            the Semaphore templates, created by stage 1's runner.yml
 tools/              validate.py, render_cilium.py, install_toolchain.py
@@ -35,7 +35,7 @@ homelab-secrets. The runner decrypts it with the age key.
 | Job | What it does |
 |---|---|
 | `stage2-plan` | Shows what `stage2-cluster` would do. Changes nothing |
-| `stage2-cluster` | VMs → machine configs → etcd → Cilium and a healthy cluster → Flux. Does only what is missing, so it both builds the cluster and brings it in line with Git |
+| `stage2-cluster` | VMs → machine configs → etcd → Cilium and a healthy cluster → node labels → Flux. Does only what is missing, so it both builds the cluster and brings it in line with Git |
 | `stage2-verify` | The exit criteria: nodes, versions, Cilium, etcd, certificates valid for 30 days, Flux, a recent snapshot |
 | `stage2-upgrade` | Talos and Kubernetes to the versions in `talenv.yaml`, one node at a time |
 | `stage2-replace` | Destroys one node and builds it again |
@@ -85,7 +85,7 @@ Run one job at a time: Semaphore does not stop two different ones from overlappi
 | Add a node | `allocations` in `network.yml`, a node in `talconfig.yaml` | `stage2-cluster` |
 | Remove a node | drain it and `kubectl delete node`, then the same two files | `stage2-cluster` with confirm `delete-vm` |
 | VM size | `sizes` in `tofu/variables.tf` | `stage2-replace`, node by node |
-| Cilium | `cilium/values.yaml` or the version in `tools/render_cilium.py`, then `task stage2:render` | `stage2-upgrade`; see the note on Cilium below |
+| Cilium | `stage3-platform/infrastructure/controllers/cilium.yaml`, then `task stage2:render` | Merge: Flux upgrades it. `stage2-cluster` brings the copy on the nodes in line; see the note below |
 
 `stage2-cluster` refuses to change the Kubernetes version of a running cluster
 and refuses a plan that deletes a VM, unless told to.
@@ -127,10 +127,12 @@ An etcd snapshot is the cluster's objects, not the contents of its volumes.
   network's `10.100.0.0/16`. Talos leaves addresses in these ranges out when it
   picks a node's own, so an overlap keeps etcd and the kubelet from starting.
   Changing them afterwards means building the cluster again.
-- **Cilium is in the machine config**, minimal, with KubePrism as its API
-  endpoint, so nodes become Ready on their own. `talosctl upgrade-k8s` applies
-  this copy again. Once stage 3's `HelmRelease` owns Cilium, the version and
-  values here have to follow it, or an upgrade puts the minimal one back.
+- **Cilium is in the machine config**, with KubePrism as its API endpoint, so
+  nodes become Ready on their own. Stage 3's `HelmRelease` takes it over and is
+  the only place its version and values are written. `talosctl upgrade-k8s`
+  applies the copy here again, so CI fails when the two differ.
+- **Every node is labelled with its Proxmox host** (`topology.kubernetes.io/zone`),
+  which is how Proxmox CSI knows where a node's volumes can be.
 - **Flux is installed from committed manifests** instead of `flux bootstrap`,
   so nothing on the runner can write to GitHub. The job adds the two Secrets
   that cannot come from Git: the age key, and the runner's read-only deploy key

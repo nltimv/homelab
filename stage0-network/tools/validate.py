@@ -110,6 +110,14 @@ def main() -> int:
                     if in_pool(address, pool):
                         fail(f"{label}: {role} address {address} sits inside {name}")
 
+        # The Gateways' addresses are load balancer addresses with a name.
+        gateways = vlan.get("gateways") or {}
+        for name, address in gateways.items():
+            if "lb_pool" not in vlan or not in_pool(address, vlan["lb_pool"]):
+                fail(f"{label}: gateway {name} address {address} is not in lb_pool")
+        if len(set(gateways.values())) != len(gateways):
+            fail(f"{label}: two gateways share an address")
+
     # Overlapping VLAN subnets, and the VPN against all of them.
     all_subnets = [(v["name"], net(v["subnet"])) for v in vlans]
     all_subnets.append(("vpn", net(model["vpn"]["subnet"])))
@@ -168,6 +176,16 @@ def main() -> int:
     for entry in model["internet_egress"]:
         if entry["vlan"] not in by_name:
             fail(f"internet_egress: no VLAN named {entry['vlan']}")
+
+    # --- what the internet may reach --------------------------------------
+    gateways = {name for v in vlans for name in v.get("gateways") or {}}
+    for entry in model.get("public_ingress") or []:
+        if entry["gateway"] not in gateways:
+            fail(f"public_ingress: no gateway named {entry['gateway']}")
+        elif entry["gateway"] == "internal":
+            fail("public_ingress: the internal gateway is never reachable from outside")
+        if entry["proto"] not in ("tcp", "udp") or not 1 <= int(entry["port"]) <= 65535:
+            fail(f"public_ingress: {entry['proto']} {entry['port']} is not a tcp or udp port")
 
     # --- what untrusted VLANs may reach on the router ---------------------
     for entry in model.get("router_access") or []:

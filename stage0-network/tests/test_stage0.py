@@ -92,6 +92,14 @@ check(
     "an LB-IPAM pool overlapping the DHCP pool is rejected",
 )
 check(
+    not validate_model(mutate(**{f"vlans.{servers}.gateways.external": "10.100.20.30"})),
+    "a gateway address outside the LB-IPAM pool is rejected",
+)
+check(
+    not validate_model(mutate(**{"public_ingress.0.gateway": "internal"})),
+    "forwarding the internet to the internal gateway is rejected",
+)
+check(
     not validate_model(mutate(**{"infra_hosts.pve.ip": "10.100.20.41"})),
     "a named host in the wrong VLAN is rejected",
 )

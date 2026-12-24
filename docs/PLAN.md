@@ -981,7 +981,7 @@ both on a schedule and by a human clicking a button in Semaphore (D6).
 
 ## 7. Stage 3 — Platform & applications
 
-Flux on the workload cluster, reconciling `stage3/`.
+Flux on the workload cluster, reconciling `stage3-platform/`.
 
 ### 7.1 The stage 2 / stage 3 boundary
 Explicit rule: **stage 2 owns everything required for the cluster to reach the point where Flux
@@ -998,11 +998,12 @@ the `HelmRelease`, because `talosctl upgrade-k8s` applies the inline manifests a
 ### 7.2 Layout
 
 ```
-stage3/
+stage3-platform/
   clusters/homelab/          # Flux entrypoint; Kustomizations with dependsOn
   infrastructure/
-    controllers/             # Cilium config, cert-manager, external-dns, Proxmox CSI
-    configs/                 # ClusterIssuers, Gateways, StorageClasses, static NFS PVs, IPPools
+    base/                    # Namespaces
+    controllers/             # Cilium, cert-manager, origin-ca-issuer, external-dns, Proxmox CSI and its StorageClasses
+    configs/                 # ClusterIssuers, certificates, Gateways, IPPools
   observability/
   databases/
   apps/
@@ -1027,9 +1028,9 @@ this plan uses it rather than Ingress, and the "two ingress classes" requirement
 | DNS | `external-dns` → Cloudflare, proxied records | `external-dns` → internal zone on `netcore` |
 
 The public zone is already on Cloudflare, so both DNS-01 and the Origin CA path work with one
-API token. Split-horizon DNS means the same hostname resolves internally to the internal
-Gateway and externally via Cloudflare. Two `external-dns` instances, filtered by annotation or
-by Gateway, keep the two record sets separate.
+kind of API token, one per zone and purpose. Internal and public names are separate zones
+(`internal.nltimv.net`, `nltimv.com`); an app on both Gateways has one of each. Two `external-dns`
+instances, filtered by Gateway, keep the two record sets separate.
 
 ### 7.4 Storage
 Per D7 — no in-cluster replication layer, no in-cluster S3:
@@ -1369,7 +1370,7 @@ Each phase should end with something demonstrably working.
 | **5** | Stage 2: wrap the §6.2 sequence as Semaphore jobs; prove upgrades and rebuild. *Exit: destroying the cluster and re-running one job chain rebuilds it; a `talosVersion` bump rolls every node.* |
 | **6** | Stage 2: `flux bootstrap` + `sops-age` Secret, etcd snapshot job. *Exit: Flux reconciles `stage3-platform/`; a snapshot restores into a throwaway cluster.* |
 | **7** | Stage 3: Cilium `HelmRelease` adopting the bootstrap install (§7.1), cert-manager, both Gateways, external-dns. *Exit: a test app is reachable internally and externally with valid certs.* |
-| **8** | Stage 3: Proxmox CSI (`proxmox-ssd`, `proxmox-hdd`) + static NFS PVs (`nfs-nas`). *Exit: PVCs provision on both classes and snapshot; the NFS PV mounts and is writable from a pod.* |
+| **8** | Stage 3: Proxmox CSI (`proxmox-ssd`, `proxmox-hdd`) + static NFS PVs (`nfs-nas`). *Exit: PVCs provision on both classes; the NFS PV mounts and is writable from a pod.* |
 | **9** | Stage 3: monitoring, dashboards, alerting — including **ZFS pool usage alerts at 75%** and iDRAC hardware health. *Exit: alerts reach you.* |
 | **10** | Stage 3: CloudNativePG + B2 backups (mind the §7.7 B2 quirks) + Nextcloud on `nfs-nas`. *Exit: a PITR restore into a fresh cluster succeeds.* |
 | **11** | Maintenance automation, cron jobs, backup/restore drills, runbooks. *Exit: a full rebuild from Git + backups is documented and tested.* |

@@ -10,7 +10,8 @@
 #            internal HTTPS names, certificates and HAProxy   (`https`)
 #   stage 1  Proxmox `bridge-vids`, LXC addresses, certificate deploy targets
 #   stage 2  talconfig.yaml node addresses (must sit outside dhcp_pool/lb_pool)
-#   stage 3  CiliumLoadBalancerIPPool  (from vlan 20 `lb_pool`)
+#   stage 3  load balancer pools and Gateway addresses (vlan 20 `lb_pool`,
+#            `gateways`), checked against this file
 #
 # Do not hand-edit the derived config on either device: `playbooks/verify.yml`
 # will report it as drift, which is the entire point of this file.
@@ -55,8 +56,10 @@ vlans:
     description: "Server workloads: Kubernetes nodes, nas LXC, LB VIPs"
     # First boot of a node only — every Talos address is static (§4.2, §6.1).
     dhcp_pool: { start: 10.100.20.100, end: 10.100.20.199 }
-    # Cilium LB-IPAM (D10). Stage 3 renders CiliumLoadBalancerIPPool from this.
+    # Cilium LB-IPAM (D10): the CiliumLoadBalancerIPPools of stage 3.
     lb_pool: { start: 10.100.20.200, end: 10.100.20.250 }
+    # The addresses in it with a fixed job: the cluster's two Gateways (§7.3).
+    gateways: { external: 10.100.20.200, internal: 10.100.20.201 }
     # Hand-allocated, written statically into stage 2's talconfig.yaml.
     # `playbooks/validate.yml` asserts these never overlap the pools above.
     allocations:
@@ -185,6 +188,15 @@ internet_egress:
   - { vlan: servers, action: permit }
   - { vlan: clients, action: permit }
   # - { vlan: iot,   action: permit }   # internet yes, internal no (see policy)
+
+# -----------------------------------------------------------------------------
+# What the internet may open a connection to, apart from WireGuard. OPNsense
+# forwards each port on the WAN address to one of the cluster's Gateways
+# (`gateways` above), and only from the addresses Cloudflare publishes as its
+# own: everything public goes through its proxy (§7.3).
+# -----------------------------------------------------------------------------
+public_ingress:
+  - { proto: tcp, port: 443, gateway: external, comment: "Public apps, through Cloudflare" }
 
 # -----------------------------------------------------------------------------
 # Physical port map (§4.3).

@@ -71,6 +71,14 @@
       environment: "{{ stage2_env }}"
       changed_when: false
 
+    - name: Every node says which Proxmox host it is on
+      ansible.builtin.assert:
+        that: >-
+          (verify_nodes.stdout | from_json)['items'] | map(attribute='metadata.labels')
+          | map('list') | select('contains', 'topology.kubernetes.io/zone') | list | length == stage2_nodes | length
+        fail_msg: A node has no topology.kubernetes.io/zone label, which Proxmox CSI needs. Run stage2-cluster.
+        quiet: true
+
     - name: Flux reconciles this repo and can read homelab-secrets
       ansible.builtin.shell: |
         set -e

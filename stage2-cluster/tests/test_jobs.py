@@ -110,7 +110,7 @@ class Jobs(unittest.TestCase):
         built = self.job("cluster")
         self.assertEqual(sorted(built[:6]), [f"tofu create {n}" for n in names])
         self.assertEqual(built[6:], [f"apply-config {n}" for n in names] + [
-            "bootstrap talos-cp1", "kubectl apply gotk-components.yaml", "kubectl apply secret sops-age",
+            "bootstrap talos-cp1", "kubectl label region=homelab zone=pve-host", "kubectl apply gotk-components.yaml", "kubectl apply secret sops-age",
             "kubectl apply secret homelab-secrets-deploy-key", "kubectl apply gotk-sync.yaml"])
 
         # Again: nothing but the two Secrets that Git cannot hold.
@@ -120,7 +120,8 @@ class Jobs(unittest.TestCase):
         replaced = self.job("replace", node="talos-cp1")
         self.assertEqual(replaced, [
             "kubectl drain talos-cp1", "snapshot", "remove-member id-talos-cp1", "kubectl delete talos-cp1",
-            "tofu delete talos-cp1", "tofu create talos-cp1", "apply-config talos-cp1"])
+            "tofu delete talos-cp1", "tofu create talos-cp1", "apply-config talos-cp1",
+            "kubectl label region=homelab zone=pve-host"])
         self.job("cluster")
         self.assertNotIn("bootstrap", " ".join(self.log))
 

@@ -84,3 +84,6 @@
 
     - name: It has joined
       ansible.builtin.include_tasks: tasks/health.yml
+
+    - name: Its topology labels
+      ansible.builtin.import_tasks: tasks/topology.yml

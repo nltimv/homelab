@@ -1,0 +1,42 @@
+---
+# Public apps (§7.3): Cloudflare's proxy is the only thing on the internet that
+# may connect, and it reaches the external Gateway of the cluster and nothing
+# else. Anyone who finds the home address gets no answer.
+
+- name: opnsense | alias for Cloudflare's addresses
+  oxlorg.opnsense.alias:
+    name: "{{ opnsense_cloudflare_alias }}"
+    type: urltable
+    content: ["{{ opnsense_cloudflare_ranges }}"]
+    updatefreq_days: "1"
+    description: "{{ opnsense_marker }}"
+    state: present
+  notify:
+    - opnsense object changed
+    - opnsense reload alias
+
+- name: opnsense | forward public ports to the cluster
+  oxlorg.opnsense.nat_destination:
+    interface: ["{{ opnsense_wan_interface }}"]
+    ip_protocol: inet
+    protocol: "{{ item.proto }}"
+    source_net: "{{ opnsense_cloudflare_alias }}"
+    # The WAN address, whatever DHCP gives it.
+    destination_net: "{{ opnsense_wan_interface }}ip"
+    destination_port: "{{ item.port }}"
+    target: "{{ public_ingress_gateways[item.gateway] }}"
+    local_port: "{{ item.port }}"
+    # The filter lets through exactly what this forwards.
+    associated_rule: pass
+    description: "{{ opnsense_marker }} - public {{ item.proto }} {{ item.port }}"
+    match_fields: [description]
+    state: present
+    enabled: true
+  vars:
+    public_ingress_gateways: "{{ vlans | selectattr('gateways', 'defined') | map(attribute='gateways') | combine }}"
+  loop: "{{ public_ingress }}"
+  loop_control:
+    label: "WAN {{ item.proto }} {{ item.port }} -> {{ item.gateway }} gateway"
+  notify:
+    - opnsense object changed
+    - opnsense reload nat_destination

@@ -92,6 +92,9 @@ def tofu(args):
                     n = config[c["name"]]
                     nodes[c["name"]] = {"ip": n["ipAddress"], "cp": n["controlPlane"], "state": "maintenance", "etcd": False}
         return
+    if command == "output":
+        print("pve-host", end="")
+        return
     die(f"fake tofu: {args}")
 
 
@@ -200,6 +203,14 @@ def kubectl(args):
             if a.startswith("--from-file="):
                 pathlib.Path(a.split("=", 2)[2]).read_text()
         print(f"kind: Secret\nmetadata:\n  name: {args[args.index('generic') + 1]}")
+    elif args[:3] == ["label", "nodes", "--all"]:
+        want = [a.split("/")[1] for a in args if a.startswith("topology.kubernetes.io/")]
+        for name, n in nodes.items():
+            print(f"node/{name} " + ("not labeled" if n.get("labels") == want else "labeled"))
+        if any(n.get("labels") != want for n in nodes.values()):
+            log("kubectl label", *want)
+            for n in nodes.values():
+                n["labels"] = want
     elif args[0] in ("drain", "delete"):
         log("kubectl", args[0], next(a for a in args[1:] if a in nodes))
     elif "wait" in args:

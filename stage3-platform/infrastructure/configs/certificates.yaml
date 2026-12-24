@@ -1,0 +1,33 @@
+# One wildcard per Gateway, so a new app needs no certificate of its own.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: internal
+  namespace: gateways
+spec:
+  secretName: internal-tls
+  dnsNames: ["*.internal.nltimv.net"]
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: external
+  namespace: gateways
+spec:
+  secretName: external-tls
+  dnsNames: ["nltimv.com", "*.nltimv.com"]
+  duration: 2160h          # one of the lifetimes the Origin CA offers (90 days)
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+  issuerRef:
+    group: cert-manager.k8s.cloudflare.com
+    kind: ClusterOriginIssuer
+    name: cloudflare-origin

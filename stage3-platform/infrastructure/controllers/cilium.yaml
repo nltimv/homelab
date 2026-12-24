@@ -1,0 +1,103 @@
+# Cilium, and the only place its version and values are written.
+#
+# Stage 2 puts Cilium in the Talos machine config, because no node is Ready
+# without it. This HelmRelease adopts that install (same release name and
+# namespace) and owns it from then on. The copy in the machine config is
+# rendered from this file: after a change here run `task stage2:render` and
+# commit the result with it (CI checks). Otherwise a rebuild, or `talosctl
+# upgrade-k8s`, which applies that copy again, brings the old one back.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: cilium
+  namespace: kube-system
+spec:
+  interval: 24h
+  url: https://helm.cilium.io
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: cilium
+  namespace: kube-system
+  annotations:
+    # Pruning this would uninstall the pod network.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  interval: 1h
+  timeout: 15m
+  releaseName: cilium
+  chart:
+    spec:
+      chart: cilium
+      version: 1.20.6
+      sourceRef:
+        kind: HelmRepository
+        name: cilium
+  install:
+    # Never clean up a failed adoption by uninstalling: that is the pod network.
+    strategy:
+      name: RetryOnFailure
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+  driftDetection:
+    mode: enabled
+  values:
+    # Talos hands each node its pod CIDR.
+    ipam:
+      mode: kubernetes
+
+    # No kube-proxy. The API server is reached through KubePrism, Talos's local
+    # load balancer on every node, because there is no service network until
+    # Cilium itself provides it.
+    kubeProxyReplacement: true
+    k8sServiceHost: localhost
+    k8sServicePort: 7445
+
+    # Talos mounts cgroup2 itself and forbids workloads to load kernel modules
+    # (no SYS_MODULE).
+    cgroup:
+      autoMount:
+        enabled: false
+      hostRoot: /sys/fs/cgroup
+    securityContext:
+      capabilities:
+        ciliumAgent: [CHOWN, KILL, NET_ADMIN, NET_RAW, IPC_LOCK, SYS_ADMIN, SYS_RESOURCE, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+        cleanCiliumState: [NET_ADMIN, SYS_ADMIN, SYS_RESOURCE]
+
+    # Talos forwards cluster DNS to a resolver on the host, which eBPF host
+    # routing bypasses.
+    bpf:
+      hostLegacyRouting: true
+
+    # The Gateways (infrastructure/configs/gateways.yaml), served by Envoy on
+    # every node.
+    gatewayAPI:
+      enabled: true
+    envoy:
+      enabled: true
+      rollOutPods: true
+
+    # Load balancer addresses answered with ARP on VLAN 20. The node holding
+    # one renews a lease every few seconds, hence the higher request limit.
+    l2announcements:
+      enabled: true
+    k8sClientRateLimit:
+      qps: 20
+      burst: 40
+
+    # Restart the agents and the operator when their configuration changes.
+    rollOutCiliumPods: true
+    operator:
+      rollOutPods: true
+      # The operator looks for the Gateway API CRDs only when it starts, and
+      # on a new cluster it starts long before Flux installs them. The copy
+      # stage 2 renders leaves this annotation out, so adopting it restarts
+      # the operator. Keep it equal to the tag of the gateway-api source.
+      podAnnotations:
+        homelab/gateway-api: v1.6.3
+
+    # Would put freshly generated certificates in every render.
+    hubble:
+      enabled: false
