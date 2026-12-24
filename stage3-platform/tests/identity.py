@@ -168,7 +168,8 @@ def main():
             report(api("/api/v3/admin/system/")[1]["base_url"] == f"https://{HOST}", "it knows its own address")
 
             blueprints(api)
-            brand = Client(port)("/api/v3/core/brands/current/")[1]
+            # The server remembers for half a minute that there was no brand yet.
+            brand = wait("there is a brand", 2, lambda: (b := Client(port)("/api/v3/core/brands/current/")[1])["matched_domain"] != "fallback" and b)
             report(brand.get("flow_authentication") == "homelab-login", "the login page is the one from Git", str(brand)[:600])
             report("flow_invalidation" in brand and "flow_user_settings" in brand, "the brand has its other flows", str(brand)[:600])
             login(port)
