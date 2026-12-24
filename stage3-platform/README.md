@@ -20,7 +20,7 @@ to `main` is a deployment.
 ## Layout
 
 ```
-clusters/homelab/            what Flux reconciles, in which order (infrastructure, observability, apps)
+clusters/homelab/            what Flux reconciles, in which order (infrastructure, observability, databases, apps)
   flux-system/               Flux itself, and the source and Kustomization for this repo
   homelab-secrets.yaml       the private repo as a second source
 infrastructure/base/         namespaces
@@ -28,9 +28,12 @@ infrastructure/controllers/  Cilium, cert-manager, origin-ca-issuer, external-dn
 infrastructure/configs/      address pools, issuers, certificates, the two Gateways
 observability/controllers/   VictoriaMetrics, Alertmanager, Grafana, Loki, Alloy, iDRAC exporter
 observability/configs/       what is measured, alert rules, dashboards, Grafana's address
+databases/controllers/       CloudNativePG and its backup plugin
+databases/configs/           the PostgreSQL cluster, its backups, a file per app's database
 apps/                        one directory per app; hello is the smallest example
-tools/                       make_secrets.py, validate.py, verify.py
-tests/                       everything applied to a throwaway API server; made-up measurements for the alert rules
+tools/                       make_secrets.py, validate.py, verify.py, restore_drill.py
+tests/                       everything applied to a throwaway API server; made-up measurements for the
+                             alert rules; a restore in a throwaway cluster
 ```
 
 ## Before the first rollout
@@ -50,16 +53,30 @@ tests/                       everything applied to a throwaway API server; made-
    (iDRAC Settings > Users). Alerts are mailed with `vault_alert_email` and
    `vault_smtp_relay` from stage 1's vault, so those have to be filled in.
 
-2. **Node labels.** The `stage2-cluster` job labels the nodes with the Proxmox
+   The backups need a bucket at Backblaze B2, private, with:
+
+   - *Object Lock* on, with a default retention of 30 days in *Compliance* mode.
+     Nobody can then delete a backup younger than that, not even with the key
+     the cluster holds, and not you either.
+   - *Lifecycle Settings*: keep prior versions for 1 day. That is what really
+     deletes what has expired and is no longer locked.
+   - an application key for this bucket only, *Read and Write*, with *Allow List
+     All Bucket Names* ticked.
+
+   `task stage3:secrets` asks for the bucket's name and endpoint, and the key.
+
+2. **The NAS.** `task stage1:nas` makes the directory Nextcloud keeps its files
+   in.
+3. **Node labels.** The `stage2-cluster` job labels the nodes with the Proxmox
    host they are on. Without them no volume can be made.
-3. **Internal names.** Unbound on the router needs `internal.nltimv.net` under
+4. **Internal names.** Unbound on the router needs `internal.nltimv.net` under
    *Private Domains*, see the stage 1 README.
-4. **Public names.** In Cloudflare, `nltimv.com` > SSL/TLS > *Full (strict)*.
+5. **Public names.** In Cloudflare, `nltimv.com` > SSL/TLS > *Full (strict)*.
    Then `task stage0:apply:router` opens port 443, to Cloudflare's addresses
    only. Without this step everything internal works and nothing is public.
 
 `task stage3:verify` checks the result: Flux, certificates, Gateways, the hello
-page, monitoring, and a pod writing to each kind of storage. `-- --public` adds
+page, monitoring, PostgreSQL and its backups, Nextcloud, and a pod writing to each kind of storage. `-- --public` adds
 the way in through Cloudflare, `-- --test-alert` sends an alert to your mailbox.
 
 ## Monitoring
@@ -89,6 +106,8 @@ the *Alertmanager* data source selected.
 | ServerHardwareUnhealthy, DriveWearingOut | the iDRAC reports a part as not healthy, or an SSD with under 10% life left |
 | ProxmoxNotReporting, HardwareNotReporting | one of those two sources is silent |
 | FluxNotReady | something in Git does not reach the cluster |
+| PostgresDown, PostgresCopyMissing | there is no PostgreSQL, or one of its three instances is missing |
+| PostgresChangesNotBackedUp, PostgresBackupTooOld | changes do not reach the bucket, or there was no full backup for 36 hours |
 | CertificateNotReady, CertificateExpiresSoon | a certificate is not issued, or was not renewed two weeks before its end |
 
 These are in `observability/configs/rules.yaml`. The chart adds the usual ones
@@ -98,6 +117,87 @@ server, so nothing is mailed when the whole server is down.
 Grafana has no storage: dashboards made in it are gone when it restarts. To keep
 one, export its JSON to `observability/configs/dashboards/` and list it in the
 `kustomization.yaml` there.
+
+## PostgreSQL
+
+One cluster, `postgres` in the namespace `databases`, with a database per app:
+a primary and two copies, each on its own node. Apps connect to
+`postgres-rw.databases.svc`. A commit waits for one of the copies, so a node can
+fail without losing any.
+
+Every change goes to Backblaze within five minutes, and a full backup each
+night. Together they can put the database back as it was at any moment of the
+last 30 days.
+
+```sh
+kubectl -n databases get cluster,backups
+task stage3:restore-drill       # do this every quarter
+```
+
+The drill builds a second cluster from the bucket, as of a moment it chose,
+checks that what was written before is there and what was written after is not,
+and removes it again. The apps keep running.
+
+### Putting the database back
+
+After a mistake in the data, or when the cluster is gone altogether:
+
+1. `task stage3:restore-drill`, if there still is a cluster. The next step
+   deletes it, and the bucket is then all there is.
+2. `flux suspend kustomization databases-configs`, then
+   `kubectl -n databases delete cluster postgres` and
+   `kubectl -n databases delete backups --all`. That last one deletes the list,
+   not what is in the bucket.
+3. In `databases/configs/postgres.yaml`, give `serverName` a value that was not
+   used before, such as `postgres-2`, and add under `spec`, with the previous
+   value as the last line:
+
+   ```yaml
+   bootstrap:
+     recovery:
+       source: bucket
+       recoveryTarget:                     # leave out for the latest state
+         targetTime: "2026-12-24 09:30:00+01"
+   externalClusters:
+     - name: bucket
+       plugin:
+         name: barman-cloud.cloudnative-pg.io
+         parameters:
+           barmanObjectName: b2
+           serverName: postgres
+   ```
+
+4. Commit and push, then `flux resume kustomization databases-configs`.
+5. `task stage3:restore-drill` once it is ready. That also makes the first full
+   backup under the new name.
+
+These lines can stay: they are only read when the cluster is made.
+
+## Nextcloud
+
+<https://nextcloud.internal.nltimv.net>, at home and over WireGuard. The first
+login is `admin`, with:
+
+```sh
+kubectl -n nextcloud get secret nextcloud-admin -o jsonpath='{.data.password}' | base64 -d
+```
+
+Make an account for each person under *Accounts*. That Secret is only used for
+the installation, so changing it later changes nothing.
+
+| | Where | Backed up |
+|---|---|---|
+| People's own files | `nextcloud` on the NAS, not shared over SMB | ZFS keeps them safe from a failed disk only |
+| The folder *Shared* | `shared` on the NAS, the same files as over SMB | the same |
+| Accounts, calendars, contacts, shares | PostgreSQL | Backblaze |
+| Its code, apps and settings | a volume on `proxmox-ssd` | no; a new installation makes them again |
+
+Nextcloud updates itself when its image tag in `apps/nextcloud/nextcloud.yaml`
+changes. It refuses to skip a major version. `occ`, its command line:
+
+```sh
+kubectl -n nextcloud exec deploy/nextcloud -c nextcloud -- php occ status
+```
 
 ## Adding an app
 
@@ -132,14 +232,20 @@ block and a PersistentVolumeClaim that names it, both with
 ### Secrets
 
 An app's Secrets go in homelab-secrets, `stage3-platform/apps/`, and are
-referred to by name. That directory needs a Flux Kustomization of its own next
-to `infrastructure-secrets`, which `apps` then depends on.
+referred to by name. They arrive before the app does, so its namespace goes in
+`infrastructure/base/namespaces.yaml`. Ones that can be made up or asked for
+belong in `tools/make_secrets.py`.
+
+### A database
+
+Copy `databases/configs/nextcloud.yaml`, list it in the `kustomization.yaml`
+there, and copy the entry `nextcloud-db` in `tools/make_secrets.py`.
 
 ## Changing things
 
 | Change | Edit |
 |---|---|
-| A chart's version or values | its file in `infrastructure/controllers/` or `observability/controllers/` |
+| A chart's version or values | its file in the `controllers/` of its layer |
 | What is alerted on | `observability/configs/rules.yaml`, with a case in `tests/rules.yaml` |
 | Cilium | `infrastructure/controllers/cilium.yaml`, then `task stage2:render`, and commit both. Stage 2's machine config carries a copy |
 | Gateway API CRDs | the tag in `clusters/homelab/infrastructure.yaml` and the annotation in `cilium.yaml`; follow the version Cilium is built against |
@@ -162,6 +268,12 @@ to `infrastructure-secrets`, which `apps` then depends on.
 - **A volume stays on the Proxmox host**, not on a node: it moves to whichever
   VM runs the pod. Deleting a claim deletes the disk.
 
+- **Nextcloud runs as www-data (uid 33) throughout**, not as root, because the
+  NAS turns root into nobody. Its Valkey cache is in the same pod and listens
+  there only.
+- **`databases` is never pruned.** Taking a file out of Git leaves the database
+  running; delete it by hand if that is what you want.
+
 ## Tests
 
 `task stage3:test`, which CI also runs. `tools/validate.py` compares what is
@@ -171,6 +283,9 @@ real Kubernetes API server, goes through `clusters/homelab` in Flux's order,
 renders every chart, and applies the result with strict validation and Talos's
 Pod Security level. No controller runs there, so whether things work is for
 `task stage3:verify`.
+
+`tests/restore.py`, a CI job of its own, runs `databases/` for real in a kind
+cluster with an S3 server that has Object Lock, and does the restore drill.
 
 ## Confirm against the real thing
 
@@ -183,3 +298,5 @@ Pod Security level. No controller runs there, so whether things work is for
 | 5 | PowerDNS accepts external-dns's API calls from the servers VLAN | Internal names |
 | 6 | The iDRAC answers Redfish requests from the servers VLAN, and its health values are the ones the exporter knows | Hardware alerts |
 | 7 | The mail relay accepts port 587 connections from the cluster, and `vault_alert_email` (or `from`) as sender | Alerts by mail |
+| 8 | B2 accepts uploads without a checksum header into a bucket with a default retention, and answers `HeadBucket` for a key limited to one bucket | The first backup. `kubectl -n databases logs postgres-1 -c plugin-barman-cloud` |
+| 9 | The kubelet can mount `nextcloud/data`, which root on a node may enter but not read | Nextcloud's first start |
