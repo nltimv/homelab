@@ -1,0 +1,117 @@
+# The login page: a passkey, or a name and password followed by a second factor.
+# Someone without a second factor sets one up on the spot.
+#
+# It is a flow of its own, because authentik puts its default one back to what it
+# was with an upgrade.
+version: 1
+metadata:
+  name: Homelab - Login
+entries:
+  # Makes the brand and all its other flows. If authentik has not found that
+  # blueprint yet, this one fails and is tried again within the hour.
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
+      identifiers: { name: Default - Brand }
+      required: true
+
+  - model: authentik_flows.flow
+    id: flow
+    identifiers: { slug: homelab-login }
+    attrs:
+      name: Homelab login
+      title: Log in
+      designation: authentication
+      authentication: none
+
+  # --- setting up a second factor -------------------------------------------
+  - model: authentik_stages_authenticator_webauthn.authenticatorwebauthnstage
+    id: setup-passkey
+    identifiers: { name: homelab-setup-passkey }
+    attrs:
+      friendly_name: Passkey
+      user_verification: required
+      resident_key_requirement: required
+  - model: authentik_stages_authenticator_totp.authenticatortotpstage
+    id: setup-totp
+    identifiers: { name: homelab-setup-totp }
+    attrs:
+      friendly_name: Authenticator app
+      digits: "6"
+
+  # --- the steps ------------------------------------------------------------
+  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+    id: second-factor
+    identifiers: { name: homelab-second-factor }
+    attrs:
+      device_classes: [webauthn, totp, static]
+      not_configured_action: configure
+      configuration_stages: [!KeyOf setup-passkey, !KeyOf setup-totp]
+      webauthn_user_verification: required
+  - model: authentik_stages_identification.identificationstage
+    id: identification
+    identifiers: { name: homelab-identification }
+    attrs:
+      user_fields: [username, email]
+      # Lets the browser offer a passkey right away.
+      webauthn_stage: !KeyOf second-factor
+  - model: authentik_stages_password.passwordstage
+    id: password
+    identifiers: { name: homelab-password }
+    attrs:
+      backends: [authentik.core.auth.InbuiltBackend]
+      # Ends the attempt. It does not lock the account, which would let anyone on
+      # the internet lock someone out.
+      failed_attempts_before_cancel: 5
+  - model: authentik_stages_user_login.userloginstage
+    id: login
+    identifiers: { name: homelab-login }
+    attrs:
+      session_duration: days=7
+
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf flow, stage: !KeyOf identification, order: 10 }
+  - model: authentik_flows.flowstagebinding
+    id: password-step
+    identifiers: { target: !KeyOf flow, stage: !KeyOf password, order: 20 }
+    attrs: { re_evaluate_policies: true }
+  - model: authentik_flows.flowstagebinding
+    id: second-factor-step
+    identifiers: { target: !KeyOf flow, stage: !KeyOf second-factor, order: 30 }
+    attrs: { re_evaluate_policies: true }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf flow, stage: !KeyOf login, order: 100 }
+
+  # --- a passkey is both factors at once, so it skips the other two steps ----
+  # The same conditions as in authentik's own login flow.
+  - model: authentik_policies_expression.expressionpolicy
+    id: needs-password
+    identifiers: { name: homelab-login-needs-password }
+    attrs:
+      expression: |
+        flow_plan = request.context.get("flow_plan")
+        if not flow_plan:
+            return True
+        # Set once somebody has proven who they are.
+        return not hasattr(flow_plan.context.get("pending_user"), "backend")
+  - model: authentik_policies_expression.expressionpolicy
+    id: needs-second-factor
+    identifiers: { name: homelab-login-needs-second-factor }
+    attrs:
+      expression: |
+        flow_plan = request.context.get("flow_plan")
+        if not flow_plan:
+            return True
+        return flow_plan.context.get("auth_method") != "auth_webauthn_pwl"
+  - model: authentik_policies.policybinding
+    identifiers: { target: !KeyOf password-step, policy: !KeyOf needs-password, order: 10 }
+    # What counts when the condition itself fails: ask.
+    attrs: { failure_result: true }
+  - model: authentik_policies.policybinding
+    identifiers: { target: !KeyOf second-factor-step, policy: !KeyOf needs-second-factor, order: 10 }
+    attrs: { failure_result: true }
+
+  - model: authentik_brands.brand
+    identifiers: { domain: authentik-default }
+    attrs:
+      branding_title: Homelab
+      flow_authentication: !KeyOf flow

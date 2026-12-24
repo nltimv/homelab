@@ -22,7 +22,7 @@ Everything goes through `stage3-platform/tools/make_secrets.py`, so that a rebui
 knows what to make.
 
 1. **Add an entry to `SECRETS`**: the layer (`infrastructure`, `observability`,
-   `databases` or `apps`), the namespace, the Secret's name, its keys, and where
+   `databases`, `identity` or `apps`), the namespace, the Secret's name, its keys, and where
    the value comes from:
 
    | Value | Copy |
@@ -73,6 +73,9 @@ restarts:
 | `grafana-admin` | `kubectl -n monitoring rollout restart deployment vm-grafana` |
 | `idrac` | change it in the iDRAC as well, then `kubectl -n monitoring rollout restart deployment idrac-exporter` |
 | `nextcloud-db` | PostgreSQL takes it over by itself; then `kubectl -n nextcloud rollout restart deployment nextcloud` |
+| `authentik-db` | PostgreSQL takes it over by itself; then `kubectl -n authentik rollout restart deployment` |
+| `authentik-people` | do not rotate it, which asks for everybody again: edit it with `sops`. authentik takes it over by itself, within the hour |
+| `authentik-keys` | leave it: a new secret key logs everybody out, and the password is only used for the installation. Change that one in authentik |
 | `nextcloud-admin` | only used for the installation: change the password in Nextcloud |
 | `postgres-backup` | check that the next backup works: `kubectl -n databases get backups` |
 

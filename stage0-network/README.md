@@ -165,6 +165,11 @@ depend on the proxy. The stage 3 cluster keeps cert-manager for its Gateways.
 `proxy: { host, port }`, then `apply.yml`: the name, the HAProxy backend and
 the route to it follow, and the wildcard already covers it.
 
+**One public name is answered inside as well**: `auth.nltimv.com`, single sign-on.
+`split_dns` in `network.yml` points it at the cluster's internal Gateway, which
+has the certificate for it. Everything else in `nltimv.com` resolves as it does
+on the internet.
+
 HAProxy listens on its own address, a `/32` on the router's loopback, so the
 GUI keeps ports 80 and 443. The switch reaches it through its default route,
 like the VPN subnet. Untrusted VLANs never reach it: `router_access` limits

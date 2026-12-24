@@ -75,6 +75,19 @@ class Sources:
                      "`sops stage1-bootstrap/vault.sops.yml` (vault.example.yml shows how) and run this again.")
         return {"values.yaml": mail_values(vault["vault_alert_email"], vault["vault_smtp_relay"])}
 
+    def people(self):
+        print("\nauthentik-people: who can log in. The name and the email address are what apps get to see")
+        people = []
+        while username := input("\n  user name (nothing when done): ").strip().lower():
+            if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", username) or username in ("admin", "root", "akadmin", *(p[0] for p in people)):
+                print("  That is taken, or has more than letters, digits, dots and dashes. Another one, please.")
+                continue
+            people.append((username, input("  full name: ").strip(), input("  email address: ").strip(),
+                           input("  manages the infrastructure too? [y/N]: ").strip().lower() in ("y", "yes")))
+        if not people:
+            sys.exit("Nobody given, so this one was not written. Run this again.")
+        return {"people.yaml": people_blueprint(people)}
+
     def csi(self):
         network = yaml.safe_load((REPO / "stage0-network/group_vars/all/network.yml").read_text())
         cluster = yaml.safe_load((REPO / "stage2-cluster/talconfig.yaml").read_text())["clusterName"]
@@ -104,6 +117,27 @@ def mail_values(to, relay):
     }}}, sort_keys=False)
 
 
+class KeyOf(str):
+    """authentik's !KeyOf: another entry of the same blueprint."""
+
+
+class Blueprint(yaml.SafeDumper):
+    pass
+
+
+Blueprint.add_representer(KeyOf, lambda dumper, key: dumper.represent_scalar("!KeyOf", key))
+
+
+def people_blueprint(people):
+    """An authentik blueprint with a user for each (user name, full name, email, is an admin)."""
+    entries = [{"model": "authentik_core.group", "id": group, "identifiers": {"name": group}} for group in ("household", "infra-admins")]
+    for username, name, email, admin in people:
+        entries.append({"model": "authentik_core.user", "identifiers": {"username": username}, "attrs": {
+            "name": name, "email": email, "groups": [KeyOf("household")] + [KeyOf("infra-admins")] * admin}})
+    return yaml.dump({"version": 1, "metadata": {"name": "Homelab - People"}, "entries": entries},
+                     Dumper=Blueprint, sort_keys=False, allow_unicode=True)
+
+
 IDRAC_USER = "exporter"
 
 
@@ -128,8 +162,8 @@ class Entry(typing.NamedTuple):
 # By the file's name.
 SECRETS = {
     "cloudflare-api-token": Entry("infrastructure", "cert-manager", "cloudflare-api-token", ("api-token",), lambda s: s.cloudflare(
-        "cert-manager: proves internal.nltimv.net to Let's Encrypt",
-        "Zone > Zone > Read and Zone > DNS > Edit, on nltimv.net only")),
+        "cert-manager: proves internal.nltimv.net and auth.nltimv.com to Let's Encrypt",
+        "Zone > Zone > Read and Zone > DNS > Edit, on nltimv.net and nltimv.com only")),
     "cloudflare-origin-ca": Entry("infrastructure", "cert-manager", "cloudflare-origin-ca", ("api-token",), lambda s: s.cloudflare(
         "origin-ca-issuer: the certificate Cloudflare trusts on the external Gateway",
         "Zone > SSL and Certificates > Edit, on nltimv.com only")),
@@ -149,6 +183,11 @@ SECRETS = {
                              Sources.bucket_key),
     "nextcloud-db": Entry("databases", "databases", "nextcloud-db", ("username", "password"),
                           lambda s: login("nextcloud"), copy=("apps", "nextcloud")),
+    "authentik-db": Entry("databases", "databases", "authentik-db", ("username", "password"),
+                          lambda s: login("authentik"), copy=("identity", "authentik")),
+    "authentik-keys": Entry("identity", "authentik", "authentik-keys", ("secret-key", "bootstrap-password"),
+                            lambda s: {"secret-key": secrets.token_urlsafe(48), "bootstrap-password": secrets.token_urlsafe(24)}),
+    "authentik-people": Entry("identity", "authentik", "authentik-people", ("people.yaml",), Sources.people),
     "nextcloud-admin": Entry("apps", "nextcloud", "nextcloud-admin", ("username", "password"), lambda s: login("admin")),
 }
 
@@ -167,6 +206,11 @@ def write_one(repo, name, layer, namespace, secret, data):
                 "metadata": {"name": secret, "namespace": namespace,
                              "labels": {"reconcile.fluxcd.io/watch": "Enabled", "cnpg.io/reload": "true"}},
                 "type": "Opaque", "stringData": data}
+    listing = repo / LAYERS / layer / "kustomization.yaml"
+    if not listing.exists():
+        listing.parent.mkdir()
+        listing.write_text("apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n"
+                           f"# SOPS-encrypted Secret manifests for the {layer} layer.\nresources: []\n")
     # The rule in .sops.yaml is chosen by the name it will have, not by stdin's.
     encrypted = subprocess.run(
         ["sops", "encrypt", "--filename-override", path, "--input-type", "yaml", "--output-type", "yaml", "/dev/stdin"],
@@ -177,7 +221,6 @@ def write_one(repo, name, layer, namespace, secret, data):
     (repo / path).write_text(encrypted)
 
     # Flux applies what kustomization.yaml lists.
-    listing = repo / LAYERS / layer / "kustomization.yaml"
     text = listing.read_text()
     resources = yaml.safe_load(text).get("resources") or []
     if f"{name}.yaml" not in resources:

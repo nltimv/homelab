@@ -115,6 +115,31 @@ tests:
               summary: Certificate internal expires in 9d 22h 20m 0s
               description: It should have been renewed two weeks ago.
 
+  - name: authentik loses its server, and later its worker
+    interval: 1m
+    input_series:
+      - { series: 'kube_deployment_status_replicas_available{namespace="authentik", deployment="authentik-server"}', values: "1x30 0x90" }
+      - { series: 'kube_deployment_status_replicas_available{namespace="authentik", deployment="authentik-worker"}', values: "1x60 _x60" }
+    alert_rule_test:
+      - { groupname: identity, alertname: AuthentikDown, eval_time: 30m, exp_alerts: [] }
+      - groupname: identity
+        alertname: AuthentikDown
+        eval_time: 50m
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: Single sign-on is down
+              description: "Use the local logins meanwhile. See: kubectl -n authentik get pods"
+      - { groupname: identity, alertname: AuthentikWorkerDown, eval_time: 80m, exp_alerts: [] }
+      - groupname: identity
+        alertname: AuthentikWorkerDown
+        eval_time: 110m
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: authentik's worker is down
+              description: "Logging in still works. Changes to people, groups and apps wait. See: kubectl -n authentik get pods"
+
   - name: PostgreSQL with one copy, a stuck change log and an old backup
     interval: 1m
     input_series:

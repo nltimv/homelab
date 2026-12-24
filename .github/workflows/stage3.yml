@@ -41,6 +41,26 @@ jobs:
       - name: Kubernetes accepts everything Flux would apply
         run: tests/apply.py
 
+  # identity/ for real: authentik itself, with the settings, groups and login page
+  # from Git.
+  identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: stage3-platform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install pyyaml
+
+      - name: authentik takes its settings, and asks everyone for a second factor
+        run: tests/identity.py
+
   # databases/ for real, in a cluster made for it: PostgreSQL, a backup, and a
   # new cluster restored from that backup.
   restore:

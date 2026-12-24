@@ -1,0 +1,19 @@
+# See nextcloud.yaml. The password is the Secret authentik-db.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: authentik
+spec:
+  cluster: { name: postgres }
+  name: authentik
+  login: true
+  passwordSecret: { name: authentik-db }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: authentik
+spec:
+  cluster: { name: postgres }
+  name: authentik
+  owner: authentik

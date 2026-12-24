@@ -38,6 +38,8 @@ def secret_references(node, namespace):
                 yield from ((namespace, value["name"], key) for key in ("username", "password"))
             elif field == "existingSecret" and isinstance(value, dict):     # Nextcloud's chart
                 yield from ((namespace, value["secretName"], value[key]) for key in ("usernameKey", "passwordKey"))
+            elif field == "blueprints" and "secrets" in value:      # authentik's chart
+                yield from ((namespace, name, f"{name.removeprefix('authentik-')}.yaml") for name in value["secrets"])
             elif field == "admin" and "existingSecret" in value:    # Grafana's chart
                 yield from ((namespace, value["existingSecret"], key) for key in ("admin-user", "admin-password"))
             else:
@@ -60,12 +62,12 @@ def main() -> int:
     hosts, site = network["infra_hosts"], network["site"]
 
     objects = {}
-    for directory in ("clusters/homelab", "infrastructure", "observability", "databases", "apps"):
+    for directory in ("clusters/homelab", "infrastructure", "observability", "databases", "identity", "apps"):
         for path in sorted((ROOT / directory).rglob("*.yaml")):
-            if path.name == "kustomization.yaml" or path.name == "gotk-components.yaml":
+            if path.name in ("kustomization.yaml", "gotk-components.yaml") or path.parent.name == "blueprints":
                 continue
             for document in yaml.safe_load_all(path.read_text()):
-                if directory in ("databases", "apps") and "namespace" not in document["metadata"]:
+                if directory in ("databases", "identity", "apps") and "namespace" not in document["metadata"]:
                     # Given by the kustomization.yaml next to it.
                     listing = yaml.safe_load((path.parent / "kustomization.yaml").read_text())
                     document["metadata"]["namespace"] = listing["namespace"]
@@ -100,11 +102,29 @@ def main() -> int:
         check(dns["extraArgs"]["gateway-name"] == name, f"external-dns-{name} follows another Gateway")
     check(values("external-dns-internal")["extraArgs"]["pdns-server"] == f"http://{hosts['netcore']['ip']}:8081",
           "external-dns-internal does not write to netcore")
-    check(objects["ClusterIssuer", "letsencrypt"]["spec"]["acme"]["solvers"][0]["selector"]["dnsZones"] == [site["domain"]],
-          f"letsencrypt does not solve for {site['domain']}")
+    check(objects["ClusterIssuer", "letsencrypt"]["spec"]["acme"]["solvers"][0]["selector"]["dnsZones"] == [site["domain"], site["public_domain"]],
+          f"letsencrypt does not solve for {site['domain']} and {site['public_domain']}")
+    # Public names that are answered inside too: the router gives the address of
+    # a Gateway, and that Gateway needs a listener and a certificate for the name.
+    inside = set()
+    for name, o in ((n, o) for (kind, n), o in objects.items() if kind == "ListenerSet"):
+        for listener in o["spec"]["listeners"]:
+            inside.add((listener["hostname"], o["spec"]["parentRef"]["name"]))
+            used = [c["name"] for c in listener["tls"]["certificateRefs"]]
+            covered = {n for (kind, _), c in objects.items() if kind == "Certificate" and c["spec"]["secretName"] in used for n in c["spec"]["dnsNames"]}
+            check(listener["hostname"] in covered, f"ListenerSet {name}: its certificate is not for {listener['hostname']}")
+            allowed = objects["Gateway", o["spec"]["parentRef"]["name"]]["spec"].get("allowedListeners", {}).get("namespaces", {})
+            check(allowed.get("selector", {}).get("matchLabels") == {"kubernetes.io/metadata.name": o["metadata"]["namespace"]},
+                  f"ListenerSet {name}: its Gateway does not allow listeners from {o['metadata']['namespace']}")
+    split = {(f"{s['name']}.{site['public_domain']}", s["gateway"]) for s in network.get("split_dns") or []}
+    check(inside == split, f"network.yml's split_dns has {sorted(split)}, the ListenerSets {sorted(inside)}")
     for (kind, name), o in objects.items():
         for parent in o["spec"]["parentRefs"] if kind == "HTTPRoute" else []:
             for host in o["spec"].get("hostnames", []):
+                if parent.get("kind") == "ListenerSet":
+                    check(host in [l["hostname"] for l in objects["ListenerSet", parent["name"]]["spec"]["listeners"]],
+                          f"HTTPRoute {name}: ListenerSet {parent['name']} has no listener for {host}")
+                    continue
                 zone = zones[parent["name"]]
                 check(host.endswith("." + zone) and "." not in host[:-len(zone) - 1],
                       f"HTTPRoute {name}: {host} is not one label under {zone}, so the {parent['name']} certificate does not cover it")

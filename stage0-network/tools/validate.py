@@ -187,6 +187,16 @@ def main() -> int:
         if entry["proto"] not in ("tcp", "udp") or not 1 <= int(entry["port"]) <= 65535:
             fail(f"public_ingress: {entry['proto']} {entry['port']} is not a tcp or udp port")
 
+    # --- public names answered inside -------------------------------------
+    split = model.get("split_dns") or []
+    for entry in split:
+        if entry["gateway"] not in gateways:
+            fail(f"split_dns {entry['name']}: no gateway named {entry['gateway']}")
+        if not entry["name"].replace("-", "").isalnum() or entry["name"] != entry["name"].lower():
+            fail(f"split_dns {entry['name']}: a name is one lower-case DNS label (letters, digits, hyphens)")
+    if len({entry["name"] for entry in split}) != len(split):
+        fail("split_dns: a name is used twice")
+
     # --- what untrusted VLANs may reach on the router ---------------------
     for entry in model.get("router_access") or []:
         source = entry["from"]

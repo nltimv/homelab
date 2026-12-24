@@ -13,6 +13,13 @@ spec:
   addresses:
     - type: IPAddress
       value: 10.100.20.201
+  # A public name that is answered inside as well brings its own listener and
+  # certificate, as a ListenerSet (identity/route.yaml).
+  allowedListeners:
+    namespaces:
+      from: Selector
+      selector:
+        matchLabels: { kubernetes.io/metadata.name: authentik }
   listeners:
     - name: https
       protocol: HTTPS

@@ -23,6 +23,11 @@ tasks:
     cmds:
       - tests/restore.py
 
+  test:identity:
+    desc: What CI also runs - start authentik with everything in identity/ and try to log in (needs docker, helm and kubectl)
+    cmds:
+      - tests/identity.py
+
   secrets:
     desc: Make the encrypted Secrets stage 3 needs in homelab-secrets. `-- --rotate <name>` replaces one
     cmds:
@@ -39,3 +44,8 @@ tasks:
     desc: Restore the PostgreSQL backups from Backblaze into a new cluster next to the running one, check it, and remove it
     cmds:
       - tools/restore_drill.py
+
+  login-link:
+    desc: Make a link that logs someone in once, for a first login or a lost passkey. `-- <user name>`
+    cmds:
+      - tools/login_link.py {{.CLI_ARGS}}

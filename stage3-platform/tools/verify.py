@@ -70,6 +70,17 @@ def page(what, url, *options, text="hello from the homelab"):
     report(done.returncode == 0 and text in done.stdout, what, done.stderr.strip() or "another page answered")
 
 
+def sso(public, vlan):
+    """The login page, by the name everything uses, on both Gateways."""
+    name, brand = f"auth.{public}", f"https://auth.{public}/api/v3/core/brands/current/"
+    page(f"{name} is answered inside by the internal Gateway", f"https://{name}/-/health/ready/",
+         "--output", os.devnull, "--write-out", "%{remote_ip}", text=vlan["gateways"]["internal"])
+    # The blueprints come from Git, so this is also whether authentik took them.
+    page(f"{name} has the login page from Git", brand, "--resolve", f"{name}:443:{vlan['gateways']['internal']}", text="homelab-login")
+    page(f"https://{name}, straight from its external Gateway", brand,
+         "--insecure", "--resolve", f"{name}:443:{vlan['gateways']['external']}", text="homelab-login")
+
+
 def service(name, path):
     """The API server's own way to a Service, so nothing has to be published for this."""
     return f"/api/v1/namespaces/monitoring/services/{name}/proxy{path}"
@@ -194,6 +205,7 @@ def main():
          "--insecure", "--resolve", f"hello.{public}:443:{vlan['gateways']['external']}")
     if options.public:
         page(f"https://hello.{public}, through Cloudflare", f"https://hello.{public}/")
+    sso(public, vlan)
     databases()
     usage()
     monitoring()

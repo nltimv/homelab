@@ -1006,11 +1006,12 @@ stage3-platform/
     configs/                 # ClusterIssuers, certificates, Gateways, IPPools
   observability/
   databases/
+  identity/                  # authentik: single sign-on
   apps/
 ```
 
 Reconciliation order via `dependsOn`: `controllers` → `configs` → `observability` →
-`databases` → `apps`.
+`databases` → `identity`. `apps` waits for `configs` only.
 
 ### 7.3 Ingress — two Gateways
 
@@ -1030,7 +1031,9 @@ this plan uses it rather than Ingress, and the "two ingress classes" requirement
 The public zone is already on Cloudflare, so both DNS-01 and the Origin CA path work with one
 kind of API token, one per zone and purpose. Internal and public names are separate zones
 (`internal.nltimv.net`, `nltimv.com`); an app on both Gateways has one of each. Two `external-dns`
-instances, filtered by Gateway, keep the two record sets separate.
+instances, filtered by Gateway, keep the two record sets separate. The one exception is
+`auth.nltimv.com`, single sign-on: one name on both Gateways, which Unbound resolves to the
+internal one at home, so that logging in works without internet.
 
 ### 7.4 Storage
 Per D7 — no in-cluster replication layer, no in-cluster S3:
@@ -1179,6 +1182,7 @@ homelab/
     ├── infrastructure/
     ├── observability/
     ├── databases/
+    ├── identity/
     └── apps/
 ```
 

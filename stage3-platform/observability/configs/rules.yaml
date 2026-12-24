@@ -90,6 +90,24 @@ spec:
             summary: 'Certificate {{ $labels.name }} expires in {{ $value | humanizeDuration }}'
             description: It should have been renewed two weeks ago.
 
+    - name: identity
+      rules:
+        - alert: AuthentikDown
+          expr: absent(kube_deployment_status_replicas_available{namespace="authentik", deployment="authentik-server"} > 0)
+          for: 10m
+          labels: { severity: critical }
+          annotations:
+            summary: Single sign-on is down
+            description: 'Use the local logins meanwhile. See: kubectl -n authentik get pods'
+        # It applies what changes in Git, so changes wait while this is down.
+        - alert: AuthentikWorkerDown
+          expr: absent(kube_deployment_status_replicas_available{namespace="authentik", deployment="authentik-worker"} > 0)
+          for: 30m
+          labels: { severity: warning }
+          annotations:
+            summary: authentik's worker is down
+            description: 'Logging in still works. Changes to people, groups and apps wait. See: kubectl -n authentik get pods'
+
     - name: databases
       rules:
         - alert: PostgresDown

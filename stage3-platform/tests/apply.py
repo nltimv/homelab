@@ -29,7 +29,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-from make_secrets import SECRETS, mail_values  # noqa: E402
+from make_secrets import SECRETS, mail_values, people_blueprint  # noqa: E402
 
 # kube-apiserver and etcd as the Kubernetes project builds them for tests.
 # Keep the minor version that of stage 2's talenv.yaml.
@@ -149,9 +149,11 @@ class Cluster:
                     input=yaml.safe_dump(pod))
 
 
-# Where the content of a Secret matters: Helm values.
+# Where the content of a Secret matters: Helm values, and what tests/identity.py logs in as.
 STAND_INS = {("alertmanager-email", "values.yaml"): mail_values(
     "me@example.com", {"host": "mail.example.com", "user": "me", "password": "stand-in"}),
+    ("authentik-people", "people.yaml"): people_blueprint([
+        ("ann", "Ann Example", "ann@example.com", True), ("bob", "Bob: \"the 2nd\"", "bob@example.com", False)]),
     ("postgres-backup-bucket", "BACKUP_BUCKET"): "bucket", ("postgres-backup-bucket", "BACKUP_REGION"): "eu-central-003"}
 
 

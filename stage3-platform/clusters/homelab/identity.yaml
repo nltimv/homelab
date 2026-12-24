@@ -1,0 +1,43 @@
+# Single sign-on. Nothing waits for this layer: apps start without it, and keep a
+# login of their own.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: identity-secrets
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-base
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./stage3-platform/identity
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: homelab-secrets
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: identity
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-configs
+    - name: databases-configs
+    - name: identity-secrets
+  interval: 1h
+  retryInterval: 2m
+  timeout: 20m
+  path: ./stage3-platform/identity
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

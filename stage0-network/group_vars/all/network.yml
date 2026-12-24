@@ -11,7 +11,7 @@
 #   stage 1  Proxmox `bridge-vids`, LXC addresses, certificate deploy targets
 #   stage 2  talconfig.yaml node addresses (must sit outside dhcp_pool/lb_pool)
 #   stage 3  load balancer pools and Gateway addresses (vlan 20 `lb_pool`,
-#            `gateways`), checked against this file
+#            `gateways`) and `split_dns`, checked against this file
 #
 # Do not hand-edit the derived config on either device: `playbooks/verify.yml`
 # will report it as drift, which is the entire point of this file.
@@ -197,6 +197,14 @@ internet_egress:
 # -----------------------------------------------------------------------------
 public_ingress:
   - { proto: tcp, port: 443, gateway: external, comment: "Public apps, through Cloudflare" }
+
+# -----------------------------------------------------------------------------
+# Public names (under site.public_domain) that inside the network point straight
+# at one of the Gateways instead of at Cloudflare. For what has to have the same
+# name everywhere and work without internet: single sign-on.
+# -----------------------------------------------------------------------------
+split_dns:
+  - { name: auth, gateway: internal, description: "authentik, single sign-on" }
 
 # -----------------------------------------------------------------------------
 # Physical port map (§4.3).

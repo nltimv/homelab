@@ -1,0 +1,15 @@
+# What people may do follows from these groups. Who is in them is in the Secret
+# authentik-people, because this repo is public. Neither gives any rights in
+# authentik itself: only akadmin has those.
+version: 1
+metadata:
+  name: Homelab - Groups
+entries:
+  # Grafana, Proxmox, the cluster: the machinery.
+  - model: authentik_core.group
+    identifiers: { name: infra-admins }
+    attrs: { is_superuser: false }
+  # The apps everyone at home uses.
+  - model: authentik_core.group
+    identifiers: { name: household }
+    attrs: { is_superuser: false }
