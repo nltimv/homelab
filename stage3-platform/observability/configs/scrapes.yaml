@@ -1,0 +1,67 @@
+# The Proxmox host, through the exporter stage 1 runs on it: the pools, the
+# guests and the host itself.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMStaticScrape
+metadata:
+  name: proxmox
+spec:
+  jobName: proxmox
+  targetEndpoints:
+    - targets: ["10.100.10.41:9221"]
+      path: /pve
+      scrape_interval: 1m
+      scrapeTimeout: 30s
+---
+# The server's hardware. The exporter asks the iDRAC on every scrape, which
+# takes it a while.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMStaticScrape
+metadata:
+  name: idrac
+spec:
+  jobName: idrac
+  targetEndpoints:
+    - targets: ["idrac-exporter.monitoring.svc:9348"]
+      params:
+        target: [idrac-vms1.nltimv.net]
+      scrape_interval: 2m
+      scrapeTimeout: 55s
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: cert-manager
+spec:
+  namespaceSelector:
+    matchNames: [cert-manager]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cert-manager
+  podMetricsEndpoints:
+    - port: http-metrics
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: external-dns
+spec:
+  namespaceSelector:
+    matchNames: [external-dns]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: external-dns
+  podMetricsEndpoints:
+    - port: http
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: loki
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+    matchExpressions:
+      - { key: variant, operator: DoesNotExist }
+  endpoints:
+    - port: http-metrics

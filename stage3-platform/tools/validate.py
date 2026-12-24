@@ -29,6 +29,10 @@ def secret_references(node, namespace):
         for field, value in node.items():
             if field in ("secretKeyRef", "apiTokenSecretRef", "tokenRef"):
                 yield namespace, value["name"], value["key"]
+            elif field == "valuesFrom":
+                yield from ((namespace, v["name"], v["valuesKey"]) for v in value if v["kind"] == "Secret")
+            elif field == "admin" and "existingSecret" in value:    # Grafana's chart
+                yield from ((namespace, value["existingSecret"], key) for key in ("admin-user", "admin-password"))
             else:
                 yield from secret_references(value, namespace)
     elif isinstance(node, list):
@@ -49,7 +53,7 @@ def main() -> int:
     hosts, site = network["infra_hosts"], network["site"]
 
     objects = {}
-    for directory in ("clusters/homelab", "infrastructure", "apps"):
+    for directory in ("clusters/homelab", "infrastructure", "observability", "apps"):
         for path in sorted((ROOT / directory).rglob("*.yaml")):
             if path.name == "kustomization.yaml" or path.name == "gotk-components.yaml":
                 continue
@@ -99,13 +103,22 @@ def main() -> int:
     check(classes == {"proxmox-ssd": storage["pve_ssd_storage"], "proxmox-hdd": storage["pve_hdd_storage"]},
           f"the storage classes {classes} do not match storage.yml")
 
+    # --- what monitoring watches ----------------------------------------------
+    proxmox, idrac = (objects["VMStaticScrape", n]["spec"]["targetEndpoints"][0] for n in ("proxmox", "idrac"))
+    check(proxmox["targets"] == [f"{hosts['pve']['ip']}:9221"], "the proxmox scrape is not of the Proxmox host's exporter")
+    name = next(s["name"] for s in network["https"]["services"] if s.get("deploy") == "idrac")
+    check(idrac["params"]["target"] == [f"{name}.{site['domain']}"], f"the idrac scrape is not of {name}.{site['domain']}")
+    pools = f"({storage['pve_ssd_storage']}|{storage['pve_hdd_storage']})"
+    for rule in (r for g in objects["VMRule", "homelab"]["spec"]["groups"] for r in g["rules"]):
+        check(rule["alert"] != "ZFSPoolFillingUp" or pools in rule["expr"], f"a ZFSPoolFillingUp rule is not about {pools}")
+
     # --- versions repeated within this directory -------------------------------
     crds = objects["GitRepository", "gateway-api"]["spec"]["ref"]["tag"]
     check(values("cilium")["operator"]["podAnnotations"]["homelab/gateway-api"] == crds,
           f"the operator annotation in cilium.yaml is not the Gateway API version {crds}")
 
     # --- Secrets: everything referred to is something make_secrets.py makes ---
-    made = {(namespace, name, key) for namespace, name, key, _ in SECRETS.values()}
+    made = {(e.namespace, e.secret, key) for e in SECRETS.values() for key in e.keys}
     wanted = {("csi-proxmox", values("proxmox-csi-plugin")["existingConfigSecret"], "config.yaml")}
     for o in objects.values():
         # Cluster-wide issuers read theirs from the controllers' namespace.

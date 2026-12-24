@@ -1,0 +1,199 @@
+# Metrics: VictoriaMetrics, its operator, vmagent (scrapes), vmalert (rules),
+# Alertmanager (mail), Grafana, and the exporters for the nodes and Kubernetes.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: victoria-metrics
+  namespace: monitoring
+spec:
+  type: oci
+  interval: 24h
+  url: oci://ghcr.io/victoriametrics/helm-charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: victoria-metrics
+  namespace: monitoring
+spec:
+  interval: 1h
+  timeout: 15m
+  releaseName: vm
+  chart:
+    spec:
+      chart: victoria-metrics-k8s-stack
+      version: 0.101.0
+      sourceRef:
+        kind: HelmRepository
+        name: victoria-metrics
+  install:
+    strategy:
+      name: RetryOnFailure
+  upgrade:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+  # Where mail goes and through which relay (alertmanager.config.global and
+  # .receivers): an address and a login, so not in this repo.
+  valuesFrom:
+    - kind: Secret
+      name: alertmanager-email
+      valuesKey: values.yaml
+  values:
+    fullnameOverride: vm
+
+    vmsingle:
+      spec:
+        retentionPeriod: 90d
+        extraArgs:
+          # Refuse new data rather than fill the volume.
+          storage.minFreeDiskSpaceBytes: 2GiB
+        storage:
+          storageClassName: proxmox-ssd
+          resources:
+            requests: { storage: 50Gi }
+        resources:
+          requests: { cpu: 100m, memory: 1Gi }
+          limits: { memory: 4Gi }
+
+    vmagent:
+      spec:
+        scrapeInterval: 30s
+        resources:
+          requests: { cpu: 50m, memory: 128Mi }
+          limits: { memory: 1Gi }
+
+    vmalert:
+      spec:
+        evaluationInterval: 30s
+        resources:
+          requests: { cpu: 20m, memory: 64Mi }
+          limits: { memory: 256Mi }
+
+    alertmanager:
+      spec:
+        # The link in its mails. Its own page has no login, so silences are set
+        # in Grafana (Alerting > Silences, data source Alertmanager).
+        externalURL: https://grafana.internal.nltimv.net
+        # Silences survive a restart.
+        storage:
+          volumeClaimTemplate:
+            spec:
+              storageClassName: proxmox-ssd
+              resources:
+                requests: { storage: 1Gi }
+        resources:
+          requests: { cpu: 10m, memory: 64Mi }
+          limits: { memory: 256Mi }
+      config:
+        route:
+          receiver: email
+          group_by: [alertname, namespace]
+          group_wait: 1m
+          group_interval: 10m
+          repeat_interval: 24h
+          routes:
+            # Watchdog always fires, InfoInhibitor only feeds the rule below.
+            - matchers: ['severity=~"none|info"']
+              receiver: nobody
+        inhibit_rules:
+          - source_matchers: ['severity="critical"']
+            target_matchers: ['severity=~"warning|info"']
+            equal: [namespace, alertname]
+
+    grafana:
+      # Everything in it comes from Git, so it needs no volume.
+      admin:
+        existingSecret: grafana-admin
+      grafana.ini:
+        server:
+          root_url: https://grafana.internal.nltimv.net
+        analytics:
+          check_for_updates: false
+          reporting_enabled: false
+      resources:
+        requests: { cpu: 50m, memory: 256Mi }
+        limits: { memory: 512Mi }
+    external:
+      grafana:
+        host: grafana.internal.nltimv.net
+    defaultDatasources:
+      victoriametrics:
+        datasources:
+          - name: VictoriaMetrics
+            type: prometheus
+            access: proxy
+            uid: VictoriaMetrics
+            isDefault: true
+      extra:
+        - name: Loki
+          type: loki
+          access: proxy
+          uid: Loki
+          url: http://loki.monitoring.svc:3100
+
+    # Talos serves these on the node's loopback only. `stage2-verify` checks
+    # etcd, and there is no kube-proxy.
+    kubeControllerManager: { enabled: false }
+    kubeScheduler: { enabled: false }
+    kubeEtcd: { enabled: false }
+    kubeProxy: { enabled: false }
+
+    # Adds the state of every Flux object, for the alerts on failed rollouts.
+    kube-state-metrics:
+      rbac:
+        extraRules:
+          - apiGroups: [kustomize.toolkit.fluxcd.io, helm.toolkit.fluxcd.io]
+            resources: [kustomizations, helmreleases]
+            verbs: [list, watch]
+      customResourceState:
+        enabled: true
+        config:
+          spec:
+            resources:
+              - groupVersionKind: { group: kustomize.toolkit.fluxcd.io, version: v1, kind: Kustomization }
+                metricNamePrefix: flux
+                metrics: &flux
+                  - name: resource_info
+                    help: A Flux object and whether it is ready.
+                    each:
+                      type: Info
+                      info:
+                        labelsFromPath:
+                          name: [metadata, name]
+                    labelsFromPath:
+                      exported_namespace: [metadata, namespace]
+                      ready: [status, conditions, "[type=Ready]", status]
+                      suspended: [spec, suspend]
+              - groupVersionKind: { group: helm.toolkit.fluxcd.io, version: v2, kind: HelmRelease }
+                metricNamePrefix: flux
+                metrics: *flux
+
+    # The chart downloads its dashboards and rules from the tip of their
+    # projects' branches. These are the same files at a release.
+    defaultDashboards:
+      sources:
+        victoriametrics-single-node: { url: "https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/v1.159.0/dashboards/victoriametrics.json" }
+        victoriametrics-vmagent: { url: "https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/v1.159.0/dashboards/vmagent.json" }
+        victoriametrics-vmalert: { url: "https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/v1.159.0/dashboards/vmalert.json" }
+        victoriametrics-operator: { url: "https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/v1.159.0/dashboards/operator.json" }
+        kubernetes-views-global: { url: "https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-views-global.json" }
+        kubernetes-views-namespaces: { url: "https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-views-namespaces.json" }
+        kubernetes-views-pods: { url: "https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-views-pods.json" }
+        kubernetes-views-nodes: { url: "https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-views-nodes.json" }
+        kubernetes-system-api-server: { url: "https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-system-api-server.json" }
+        kubernetes-system-coredns: { url: "https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-system-coredns.json" }
+        node-exporter-full: { url: "https://raw.githubusercontent.com/rfmoz/grafana-dashboards/379822b9c49a10a3d42c3eec5ed8e6b24271c7bc/prometheus/node-exporter-full.json" }
+        kube-prometheus: { url: "https://raw.githubusercontent.com/prometheus-operator/kube-prometheus/v0.19.0/manifests/grafana-dashboardDefinitions.yaml" }
+    defaultRules:
+      sources:
+        alertmanager: { url: "https://raw.githubusercontent.com/prometheus-operator/kube-prometheus/v0.19.0/manifests/alertmanager-prometheusRule.yaml" }
+        kubernetes-control-plane: { url: "https://raw.githubusercontent.com/prometheus-operator/kube-prometheus/v0.19.0/manifests/kubernetesControlPlane-prometheusRule.yaml" }
+        kubernetes: { url: "https://raw.githubusercontent.com/prometheus-operator/kube-prometheus/v0.19.0/manifests/kubePrometheus-prometheusRule.yaml" }
+        kube-state-metrics: { url: "https://raw.githubusercontent.com/prometheus-operator/kube-prometheus/v0.19.0/manifests/kubeStateMetrics-prometheusRule.yaml" }
+        node-exporter: { url: "https://raw.githubusercontent.com/prometheus-operator/kube-prometheus/v0.19.0/manifests/nodeExporter-prometheusRule.yaml" }
+        vmhealth: { url: "https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/v1.159.0/deployment/docker/rules/alerts-health.yml" }
+        vmagent: { url: "https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/v1.159.0/deployment/docker/rules/alerts-vmagent.yml" }
+        vmalert: { url: "https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/v1.159.0/deployment/docker/rules/alerts-vmalert.yml" }
+        vmsingle: { url: "https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/v1.159.0/deployment/docker/rules/alerts-single-node.yml" }
+        vmoperator: { url: "https://raw.githubusercontent.com/VictoriaMetrics/operator/v0.76.0/config/alerting/vmoperator-rules.yaml" }

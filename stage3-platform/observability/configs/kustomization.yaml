@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+resources:
+  - scrapes.yaml
+  - rules.yaml
+  - route.yaml
+configMapGenerator:
+  - name: dashboard-homelab
+    files: [dashboards/homelab.json]
+    options:
+      labels: { grafana_dashboard: "1" }
+generatorOptions:
+  disableNameSuffixHash: true

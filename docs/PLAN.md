@@ -751,7 +751,7 @@ of them to the switch; note that this raises aggregate throughput, not per-flow.
 - **NUMA:** expose NUMA topology for larger VMs, or size them to fit within one socket (§2.2)
 - VLAN-aware `vmbr0`, `bridge-vids` rendered from `network.yml` (§4.3, §4.7)
 - Host firewall rules, NTP, email/alert relay
-- **iDRAC:** configure out-of-band management and the Redfish exporter, so hardware health
+- **iDRAC:** configure out-of-band management; stage 3's exporter reads it, so hardware health
   (PSU, fans, drive SMART, temperatures) lands in the stage 3 monitoring stack
 - **PVE exporter** on `:9221` for the same reason
 - API token + role for stage 2's OpenTofu (`bpg/proxmox`) and for Proxmox CSI — least

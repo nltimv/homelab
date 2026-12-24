@@ -35,5 +35,8 @@ jobs:
       - name: The manifests agree with network.yml, storage.yml and each other
         run: tools/validate.py
 
+      - name: The alert rules fire when they should, and only then
+        run: tests/rules.py
+
       - name: Kubernetes accepts everything Flux would apply
         run: tests/apply.py

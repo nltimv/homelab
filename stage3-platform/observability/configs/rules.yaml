@@ -1,0 +1,91 @@
+# What is specific to this homelab. Nodes, pods, volumes and the monitoring
+# itself are covered by the rules that come with the chart.
+# tests/rules.yaml feeds these made-up measurements and checks what fires.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: homelab
+spec:
+  groups:
+    - name: proxmox
+      rules:
+        # ZFS slows down when it gets full, and every disk of the cluster is
+        # on these two pools.
+        - alert: ZFSPoolFillingUp
+          expr: pve_disk_usage_bytes{id=~"storage/.+/(ssdpool|hddpool)"} / pve_disk_size_bytes > 0.75
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: '{{ $labels.id }} is {{ $value | humanizePercentage }} full'
+            description: Above 80% it gets slow, at 100% every VM stops. Delete something or add disks (PLAN.md §2.5).
+        - alert: ZFSPoolFillingUp
+          expr: pve_disk_usage_bytes{id=~"storage/.+/(ssdpool|hddpool)"} / pve_disk_size_bytes > 0.85
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: '{{ $labels.id }} is {{ $value | humanizePercentage }} full'
+            description: Make room now. At 100% every VM stops.
+        - alert: ProxmoxGuestDown
+          expr: (pve_up{id=~"(qemu|lxc)/.+"} == 0) and on (id) (pve_onboot_status == 1)
+          for: 10m
+          labels: { severity: critical }
+          annotations:
+            summary: 'Proxmox guest {{ $labels.id }} is not running'
+            description: It starts with the host, so it should be. Stage 2's nodes are repaired with stage2-replace.
+        - alert: ProxmoxNotReporting
+          expr: up{job="proxmox"} == 0 or absent(up{job="proxmox"})
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: No measurements from the Proxmox host
+            description: Nothing watches the ZFS pools meanwhile. Look at prometheus-pve-exporter.service on the host.
+
+    - name: hardware
+      rules:
+        - alert: ServerHardwareUnhealthy
+          # 1 is a warning and 2 critical. The name goes in a label because two
+          # parts may otherwise look alike.
+          expr: >-
+            label_copy({__name__=~"idrac_(system|sensors_fan|power_supply|storage|storage_drive|storage_controller|storage_volume|memory_module)_health"},
+            "__name__", "part") > 0 < 10
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: 'Server hardware: {{ $labels.part }} {{ $labels.id }} is {{ $labels.status }}'
+            description: Details are in the iDRAC, https://idrac-vms1.nltimv.net.
+        - alert: DriveWearingOut
+          expr: idrac_storage_drive_life_left_percent < 10
+          for: 1h
+          labels: { severity: warning }
+          annotations:
+            summary: 'Drive {{ $labels.id }} has {{ $value }}% of its life left'
+        - alert: HardwareNotReporting
+          expr: up{job="idrac"} == 0 or absent(up{job="idrac"})
+          for: 30m
+          labels: { severity: warning }
+          annotations:
+            summary: No hardware measurements from the iDRAC
+            description: Look at the log of idrac-exporter. The login, the certificate or the iDRAC itself is the problem.
+
+    - name: platform
+      rules:
+        - alert: FluxNotReady
+          expr: flux_resource_info{ready!="True", suspended!="true"} == 1
+          for: 30m
+          labels: { severity: warning }
+          annotations:
+            summary: '{{ $labels.customresource_kind }} {{ $labels.name }} does not reconcile'
+            description: 'What is in Git is not what runs. See: flux get all -A --status-selector ready=false'
+        - alert: CertificateNotReady
+          expr: certmanager_certificate_ready_status{condition="True"} == 0
+          for: 1h
+          labels: { severity: warning }
+          annotations:
+            summary: 'Certificate {{ $labels.name }} is not ready'
+        - alert: CertificateExpiresSoon
+          expr: certmanager_certificate_expiration_timestamp_seconds - time() < 14 * 86400
+          for: 1h
+          labels: { severity: critical }
+          annotations:
+            summary: 'Certificate {{ $labels.name }} expires in {{ $value | humanizeDuration }}'
+            description: It should have been renewed two weeks ago.

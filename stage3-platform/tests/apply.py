@@ -13,7 +13,6 @@ Needs git, helm and kubectl, and internet for the charts and CRDs. CHARTS_DIR
 holds unpacked charts, by chart name, to use instead of the published ones.
 """
 
-import base64
 import hashlib
 import io
 import os
@@ -30,7 +29,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-from make_secrets import SECRETS  # noqa: E402
+from make_secrets import SECRETS, mail_values  # noqa: E402
 
 # kube-apiserver and etcd as the Kubernetes project builds them for tests.
 # Keep the minor version that of stage 2's talenv.yaml.
@@ -142,10 +141,23 @@ class Cluster:
             template = document.get("spec", {}).get("template") if isinstance(document.get("spec"), dict) else None
             if document["kind"] in ("Deployment", "DaemonSet", "StatefulSet", "Job"):
                 # Only pods are held to the Pod Security level, not what creates them.
-                pod = {"apiVersion": "v1", "kind": "Pod", "spec": template["spec"], "metadata": {
+                claimed = [{"name": c["metadata"]["name"], "emptyDir": {}} for c in document["spec"].get("volumeClaimTemplates") or []]
+                pod = {"apiVersion": "v1", "kind": "Pod", "spec": {
+                    **template["spec"], "volumes": (template["spec"].get("volumes") or []) + claimed}, "metadata": {
                     "name": "admission-test", "labels": template["metadata"].get("labels", {})}}
                 run(*kubectl, "create", "--dry-run=server", "-n", document["metadata"].get("namespace", namespace), "-f", "-",
                     input=yaml.safe_dump(pod))
+
+
+# Where the content of a Secret matters: Helm values.
+STAND_INS = {("alertmanager-email", "values.yaml"): mail_values(
+    "me@example.com", {"host": "mail.example.com", "user": "me", "password": "stand-in"})}
+
+
+def merge(into, values):
+    for key, value in values.items():
+        into[key] = merge(into.get(key) or {}, value) if isinstance(value, dict) else value
+    return into
 
 
 def build(directory):
@@ -166,8 +178,12 @@ def chart(release, repositories):
         source = [f"{repository['url']}/{want['chart']}", "--version", want["version"]]
     else:
         source = [want["chart"], "--repo", repository["url"], "--version", want["version"]]
+    values = {}
+    for source_of in spec.get("valuesFrom", []):
+        merge(values, yaml.safe_load(STAND_INS[source_of["name"], source_of["valuesKey"]]))
+    merge(values, spec.get("values", {}))
     text = run("helm", "template", spec.get("releaseName", meta["name"]), *source, "--namespace", meta["namespace"],
-               "--kube-version", KUBERNETES, "--include-crds", "--no-hooks", "--values", "-", input=yaml.safe_dump(spec.get("values", {})))
+               "--kube-version", KUBERNETES, "--include-crds", "--no-hooks", "--values", "-", input=yaml.safe_dump(values))
     return [d for d in yaml.safe_load_all(text) if d]
 
 
@@ -201,8 +217,9 @@ def main():
             spec = waiting.pop(name)
             if spec["sourceRef"]["name"] == "homelab-secrets":
                 # The private repo: stand-ins with the same names and keys.
-                documents = [{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": secret, "namespace": namespace},
-                              "data": {key: base64.b64encode(b"stand-in").decode()}} for namespace, secret, key, _ in SECRETS.values()]
+                documents = [{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": e.secret, "namespace": e.namespace},
+                              "stringData": {key: STAND_INS.get((e.secret, key), "stand-in") for key in e.keys}}
+                             for e in SECRETS.values() if spec["path"].endswith("/" + e.layer)]
             else:
                 documents = build(repos[spec["sourceRef"]["name"]] / spec["path"])
             cluster.apply(documents)
