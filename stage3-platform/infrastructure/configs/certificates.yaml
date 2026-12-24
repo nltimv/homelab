@@ -27,6 +27,9 @@ spec:
   privateKey:
     algorithm: ECDSA
     rotationPolicy: Always
+  # cert-manager's default for an ECDSA key, but origin-ca-issuer assumes the one
+  # for RSA and refuses the request unless it is written out.
+  usages: [digital signature]
   issuerRef:
     group: cert-manager.k8s.cloudflare.com
     kind: ClusterOriginIssuer
