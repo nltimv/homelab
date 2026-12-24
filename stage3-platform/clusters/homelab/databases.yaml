@@ -1,0 +1,72 @@
+# PostgreSQL, after the infrastructure layer (certificates for the operator,
+# volumes for the data).
+#
+#   secrets      from homelab-secrets
+#   controllers  CloudNativePG and its backup plugin
+#   configs      the PostgreSQL cluster, its backups, and a database per app
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: databases-secrets
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-base
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./stage3-platform/databases
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: homelab-secrets
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
+# Removing the operator removes its CRDs, and with those every database.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: databases-controllers
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-controllers
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./stage3-platform/databases/controllers
+  prune: false
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: databases-configs
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-configs
+    - name: databases-secrets
+    - name: databases-controllers
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./stage3-platform/databases/configs
+  # A file that goes missing must not take the data with it.
+  prune: false
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  # ${BACKUP_BUCKET} and ${BACKUP_REGION}
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: postgres-backup-bucket

@@ -1,0 +1,66 @@
+# Runs PostgreSQL clusters, and archives them to S3 storage through the Barman
+# Cloud plugin. The plugin has to be in the operator's namespace.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: cloudnative-pg
+  namespace: cnpg-system
+spec:
+  interval: 24h
+  url: https://cloudnative-pg.github.io/charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: cloudnative-pg
+  namespace: cnpg-system
+spec:
+  interval: 1h
+  timeout: 10m
+  chart:
+    spec:
+      chart: cloudnative-pg
+      version: 0.30.0
+      sourceRef:
+        kind: HelmRepository
+        name: cloudnative-pg
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+  upgrade:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+  values:
+    resources:
+      requests: { cpu: 20m, memory: 128Mi }
+      limits: { memory: 512Mi }
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: plugin-barman-cloud
+  namespace: cnpg-system
+spec:
+  dependsOn:
+    - name: cloudnative-pg
+  interval: 1h
+  timeout: 10m
+  chart:
+    spec:
+      chart: plugin-barman-cloud
+      version: 0.9.0
+      sourceRef:
+        kind: HelmRepository
+        name: cloudnative-pg
+  install:
+    strategy:
+      name: RetryOnFailure
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+  values:
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+      limits: { memory: 256Mi }

@@ -151,7 +151,8 @@ class Cluster:
 
 # Where the content of a Secret matters: Helm values.
 STAND_INS = {("alertmanager-email", "values.yaml"): mail_values(
-    "me@example.com", {"host": "mail.example.com", "user": "me", "password": "stand-in"})}
+    "me@example.com", {"host": "mail.example.com", "user": "me", "password": "stand-in"}),
+    ("postgres-backup-bucket", "BACKUP_BUCKET"): "bucket", ("postgres-backup-bucket", "BACKUP_REGION"): "eu-central-003"}
 
 
 def merge(into, values):
@@ -164,6 +165,14 @@ def build(directory):
     if not (directory / "kustomization.yaml").exists():  # Flux then takes every manifest it finds
         return [d for path in sorted(directory.rglob("*.yaml")) for d in yaml.safe_load_all(path.read_text()) if d]
     return [d for d in yaml.safe_load_all(run("kubectl", "kustomize", directory)) if d]
+
+
+def substitute(documents, post_build):
+    """${NAME} in the manifests, from the Secrets a Kustomization names."""
+    known = {key: value for source in post_build["substituteFrom"] for (secret, key), value in STAND_INS.items()
+             if secret == source["name"]}
+    text = re.sub(r"\$\{(\w+)\}", lambda m: known[m[1]], yaml.safe_dump_all(documents))
+    return list(yaml.safe_load_all(text))
 
 
 def chart(release, repositories):
@@ -217,11 +226,13 @@ def main():
             spec = waiting.pop(name)
             if spec["sourceRef"]["name"] == "homelab-secrets":
                 # The private repo: stand-ins with the same names and keys.
-                documents = [{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": e.secret, "namespace": e.namespace},
+                documents = [{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": e.secret, "namespace": namespace},
                               "stringData": {key: STAND_INS.get((e.secret, key), "stand-in") for key in e.keys}}
-                             for e in SECRETS.values() if spec["path"].endswith("/" + e.layer)]
+                             for e in SECRETS.values() for layer, namespace in e.places if spec["path"].endswith("/" + layer)]
             else:
                 documents = build(repos[spec["sourceRef"]["name"]] / spec["path"])
+            if "postBuild" in spec:
+                documents = substitute(documents, spec["postBuild"])
             cluster.apply(documents)
             print(f"ok  {name}")
 

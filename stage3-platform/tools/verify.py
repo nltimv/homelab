@@ -83,6 +83,15 @@ def query(name, path, expression):
     return json.loads(done.stdout)["data"]["result"]
 
 
+def databases():
+    ready("clusters.postgresql.cnpg.io")
+    for database in get("databases.postgresql.cnpg.io"):
+        status = database.get("status", {})
+        report(status.get("applied") is True, f"database {database['metadata']['name']}", status.get("message", "no status yet"))
+    done = [b for b in get("backups.postgresql.cnpg.io") if b.get("status", {}).get("phase") == "completed"]
+    report(bool(done), "there is a full PostgreSQL backup", "see kubectl -n databases get backups")
+
+
 def monitoring():
     up = {}
     for series in query("vmsingle-vm:8428", "/api/v1/query", "min by (job) (up)"):
@@ -170,11 +179,13 @@ def main():
     # By name, so this covers DNS, ARP, the route and a certificate that curl trusts.
     page(f"https://hello.{internal}", f"https://hello.{internal}/")
     page(f"https://grafana.{internal}", f"https://grafana.{internal}/api/health", text='"database"')
+    page(f"https://nextcloud.{internal}", f"https://nextcloud.{internal}/status.php", text='"installed":true')
     # The certificate is Cloudflare's to trust, not ours, hence --insecure.
     page(f"https://hello.{public}, straight from its Gateway", f"https://hello.{public}/",
          "--insecure", "--resolve", f"hello.{public}:443:{vlan['gateways']['external']}")
     if options.public:
         page(f"https://hello.{public}, through Cloudflare", f"https://hello.{public}/")
+    databases()
     monitoring()
     if options.test_alert:
         alert()

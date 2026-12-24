@@ -22,6 +22,13 @@ nas_shares:
   - name: media
     comment: "Media library"
 
+# Directories for the cluster alone, not SMB shares: apps keep files in them in
+# a form of their own. The app runs as this uid. Only `data` is closed to
+# others, because the cluster's nodes, which are nobody here, have to find it.
+nas_app_directories:
+  - name: nextcloud
+    uid: 33
+
 # NFS exports for the cluster (VLAN 20). One export of the whole dataset: a
 # static PV points at a subdirectory. root_squash maps a pod's root to
 # nobody; set fsGroup in pods instead of relying on root.

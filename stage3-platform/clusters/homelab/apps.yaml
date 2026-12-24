@@ -1,3 +1,27 @@
+# The apps, and their Secrets from homelab-secrets. An app that needs a database
+# waits for it by itself, so that the others do not have to.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-secrets
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-base
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./stage3-platform/apps
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: homelab-secrets
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -6,6 +30,7 @@ metadata:
 spec:
   dependsOn:
     - name: infrastructure-configs
+    - name: apps-secrets
   interval: 1h
   retryInterval: 2m
   timeout: 10m

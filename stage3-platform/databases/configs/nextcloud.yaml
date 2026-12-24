@@ -1,0 +1,20 @@
+# An app's database and the role that owns it. The password is the Secret
+# nextcloud-db, which the app has a copy of in its own namespace.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: nextcloud
+spec:
+  cluster: { name: postgres }
+  name: nextcloud
+  login: true
+  passwordSecret: { name: nextcloud-db }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: nextcloud
+spec:
+  cluster: { name: postgres }
+  name: nextcloud
+  owner: nextcloud

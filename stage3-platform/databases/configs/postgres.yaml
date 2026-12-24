@@ -1,0 +1,36 @@
+# The PostgreSQL cluster the apps share: a primary and two copies, each on a
+# node of its own. Apps connect to postgres-rw.databases.svc, which follows the
+# primary. All three are on the one Proxmox host, so this covers a node or a
+# pod that fails, and updates; losing the host is what the backups are for.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-standard-trixie
+  storage:
+    storageClass: proxmox-ssd
+    size: 20Gi
+  affinity:
+    podAntiAffinityType: required
+  resources:
+    requests: { cpu: 100m, memory: 1Gi }
+    limits: { memory: 2Gi }
+  postgresql:
+    # A commit counts once one of the copies has it too, unless there is none.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+    parameters:
+      shared_buffers: 256MB
+      max_connections: "200"
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: b2
+        # The directory in the bucket. A new cluster refuses one that is in
+        # use: see "Putting the database back" in the README.
+        serverName: postgres

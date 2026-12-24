@@ -31,3 +31,26 @@ metadata:
   name: monitoring
   labels:
     pod-security.kubernetes.io/enforce: privileged
+---
+# PostgreSQL's operator, and the clusters it runs.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cnpg-system
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: databases
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+# An app with Secrets has its namespace here: those arrive before the app does.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nextcloud
+  labels:
+    pod-security.kubernetes.io/enforce: restricted

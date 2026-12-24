@@ -1,0 +1,50 @@
+# Two directories of the NAS. `nextcloud` holds what people put in Nextcloud
+# and is not a share of its own; `shared` is the household share, the same files
+# that SMB serves.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: nextcloud-data
+spec:
+  capacity: { storage: 1Ti }      # required, and not enforced
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions: [nfsvers=4.2]
+  nfs: { server: 10.100.20.30, path: /srv/nas/nextcloud }
+  claimRef: { namespace: nextcloud, name: nextcloud-data }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nextcloud-data
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: nextcloud-data
+  resources:
+    requests: { storage: 1Ti }
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: nextcloud-shared
+spec:
+  capacity: { storage: 1Ti }
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions: [nfsvers=4.2]
+  nfs: { server: 10.100.20.30, path: /srv/nas/shared }
+  claimRef: { namespace: nextcloud, name: nextcloud-shared }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nextcloud-shared
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: nextcloud-shared
+  resources:
+    requests: { storage: 1Ti }

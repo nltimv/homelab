@@ -1124,9 +1124,8 @@ Documented upstream, and it costs real time if you hit it blind:
 - **`HeadBucket` fails against B2** even with valid credentials and permissions
   (cloudnative-pg issue #7105).
 - **The `region` key does not populate `AWS_DEFAULT_REGION`** (issue #9724) — set the
-  environment variable explicitly.
-- Set **`BARMAN_S3_USE_PATH_STYLE=true`** and `AWS_DEFAULT_REGION` in
-  `instanceSidecarConfiguration`.
+  environment variable explicitly, in `instanceSidecarConfiguration`.
+- Set **`s3AddressingStyle: path`** on the `ObjectStore`.
 - Endpoint URL takes the form `https://s3.<region>.backblazeb2.com`.
 - Build on the **Barman Cloud plugin (CNPG-I)** rather than the older in-tree
   `barmanObjectStore` field, which is on its way out. Check its current status at phase 10.

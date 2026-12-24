@@ -28,10 +28,16 @@ def secret_references(node, namespace):
     """Every (namespace, name, key) a manifest reads from a Secret by reference."""
     if isinstance(node, dict):
         for field, value in node.items():
-            if field in ("secretKeyRef", "apiTokenSecretRef", "tokenRef"):
+            if field in ("secretKeyRef", "apiTokenSecretRef", "tokenRef", "accessKeyId", "secretAccessKey"):
                 yield namespace, value["name"], value["key"]
             elif field == "valuesFrom":
                 yield from ((namespace, v["name"], v["valuesKey"]) for v in value if v["kind"] == "Secret")
+            elif field == "substituteFrom":
+                yield from ((namespace, v["name"], key) for v in value for key in ("BACKUP_BUCKET", "BACKUP_REGION"))
+            elif field == "passwordSecret":                         # CloudNativePG
+                yield from ((namespace, value["name"], key) for key in ("username", "password"))
+            elif field == "existingSecret" and isinstance(value, dict):     # Nextcloud's chart
+                yield from ((namespace, value["secretName"], value[key]) for key in ("usernameKey", "passwordKey"))
             elif field == "admin" and "existingSecret" in value:    # Grafana's chart
                 yield from ((namespace, value["existingSecret"], key) for key in ("admin-user", "admin-password"))
             else:
@@ -54,11 +60,15 @@ def main() -> int:
     hosts, site = network["infra_hosts"], network["site"]
 
     objects = {}
-    for directory in ("clusters/homelab", "infrastructure", "observability", "apps"):
+    for directory in ("clusters/homelab", "infrastructure", "observability", "databases", "apps"):
         for path in sorted((ROOT / directory).rglob("*.yaml")):
             if path.name == "kustomization.yaml" or path.name == "gotk-components.yaml":
                 continue
             for document in yaml.safe_load_all(path.read_text()):
+                if directory in ("databases", "apps") and "namespace" not in document["metadata"]:
+                    # Given by the kustomization.yaml next to it.
+                    listing = yaml.safe_load((path.parent / "kustomization.yaml").read_text())
+                    document["metadata"]["namespace"] = listing["namespace"]
                 objects[document["kind"], document["metadata"]["name"]] = document
 
     def values(release):
@@ -104,6 +114,13 @@ def main() -> int:
     check(classes == {"proxmox-ssd": storage["pve_ssd_storage"], "proxmox-hdd": storage["pve_hdd_storage"]},
           f"the storage classes {classes} do not match storage.yml")
 
+    nas = load("stage1-bootstrap/roles/nas/defaults/main.yml")
+    paths = {f"{nas['nas_root']}/{d['name']}" for d in nas["nas_shares"] + nas["nas_app_directories"]}
+    for (kind, name), o in objects.items():
+        if kind == "PersistentVolume" and "nfs" in o["spec"]:
+            nfs = o["spec"]["nfs"]
+            check(nfs["server"] == hosts["nas"]["ip"] and nfs["path"] in paths, f"volume {name} is not a directory stage 1 makes on the nas")
+
     # --- what monitoring watches ----------------------------------------------
     proxmox, idrac = (objects["VMStaticScrape", n]["spec"]["targetEndpoints"][0] for n in ("proxmox", "idrac"))
     check(proxmox["targets"] == [f"{hosts['pve']['ip']}:9221"], "the proxmox scrape is not of the Proxmox host's exporter")
@@ -124,7 +141,7 @@ def main() -> int:
           f"the operator annotation in cilium.yaml is not the Gateway API version {crds}")
 
     # --- Secrets: everything referred to is something make_secrets.py makes ---
-    made = {(e.namespace, e.secret, key) for e in SECRETS.values() for key in e.keys}
+    made = {(namespace, e.secret, key) for e in SECRETS.values() for _, namespace in e.places for key in e.keys}
     wanted = {("csi-proxmox", values("proxmox-csi-plugin")["existingConfigSecret"], "config.yaml")}
     for o in objects.values():
         # Cluster-wide issuers read theirs from the controllers' namespace.
