@@ -18,6 +18,11 @@ tasks:
       - tests/rules.py
       - tests/apply.py
 
+  test:restore:
+    desc: What CI also runs - restore a PostgreSQL backup in a throwaway cluster (needs docker, kind and aws)
+    cmds:
+      - tests/restore.py
+
   secrets:
     desc: Make the encrypted Secrets stage 3 needs in homelab-secrets. `-- --rotate <name>` replaces one
     cmds:
@@ -29,3 +34,8 @@ tasks:
     desc: Check the running platform, including test volumes. `-- --public` also goes through Cloudflare, `-- --test-alert` sends a mail
     cmds:
       - tools/verify.py {{.CLI_ARGS}}
+
+  restore-drill:
+    desc: Restore the PostgreSQL backups from Backblaze into a new cluster next to the running one, check it, and remove it
+    cmds:
+      - tools/restore_drill.py

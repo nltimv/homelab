@@ -114,3 +114,52 @@ tests:
             exp_annotations:
               summary: Certificate internal expires in 9d 22h 20m 0s
               description: It should have been renewed two weeks ago.
+
+  - name: PostgreSQL with one copy, a stuck change log and an old backup
+    interval: 1m
+    input_series:
+      - { series: 'cnpg_collector_up{namespace="databases", pod="postgres-1"}', values: "1x120" }
+      - { series: 'cnpg_pg_replication_streaming_replicas{namespace="databases", pod="postgres-1"}', values: "1x120" }
+      - { series: 'cnpg_pg_replication_streaming_replicas{namespace="databases", pod="postgres-2"}', values: "0x120" }
+      - { series: 'cnpg_collector_pg_wal_archive_status{namespace="databases", pod="postgres-1", value="ready"}', values: "9x120" }
+      - { series: 'cnpg_collector_pg_wal_archive_status{namespace="databases", pod="postgres-1", value="done"}', values: "50x120" }
+      - { series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="databases"}', values: "0x120" }
+    alert_rule_test:
+      - { groupname: databases, alertname: PostgresDown, eval_time: 100m, exp_alerts: [] }
+      - groupname: databases
+        alertname: PostgresCopyMissing
+        eval_time: 100m
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: PostgreSQL has 1 of its 2 copies
+              description: "It works, with less to fall back on. See: kubectl -n databases get pods"
+      - groupname: databases
+        alertname: PostgresChangesNotBackedUp
+        eval_time: 100m
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: PostgreSQL's changes do not reach the backup bucket
+              description: Its volumes fill up until they do. The log of the plugin-barman-cloud container says why.
+      - groupname: databases
+        alertname: PostgresBackupTooOld
+        eval_time: 100m
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: The last full PostgreSQL backup is more than 36 hours old
+              description: "There should be one every night. See: kubectl -n databases get backups"
+
+  - name: PostgreSQL as it should be
+    interval: 1m
+    input_series:
+      - { series: 'cnpg_collector_up{namespace="databases", pod="postgres-1"}', values: "1x120" }
+      - { series: 'cnpg_pg_replication_streaming_replicas{namespace="databases", pod="postgres-1"}', values: "2x120" }
+      - { series: 'cnpg_collector_pg_wal_archive_status{namespace="databases", value="ready"}', values: "1x120" }
+      - { series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="databases"}', values: "946684800x120" }
+    alert_rule_test:
+      - { groupname: databases, alertname: PostgresDown, eval_time: 100m, exp_alerts: [] }
+      - { groupname: databases, alertname: PostgresCopyMissing, eval_time: 100m, exp_alerts: [] }
+      - { groupname: databases, alertname: PostgresChangesNotBackedUp, eval_time: 100m, exp_alerts: [] }
+      - { groupname: databases, alertname: PostgresBackupTooOld, eval_time: 100m, exp_alerts: [] }

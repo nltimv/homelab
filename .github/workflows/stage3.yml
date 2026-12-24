@@ -40,3 +40,23 @@ jobs:
 
       - name: Kubernetes accepts everything Flux would apply
         run: tests/apply.py
+
+  # databases/ for real, in a cluster made for it: PostgreSQL, a backup, and a
+  # new cluster restored from that backup.
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: stage3-platform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install pyyaml
+
+      - name: A PostgreSQL backup can be restored to a chosen moment
+        run: tests/restore.py

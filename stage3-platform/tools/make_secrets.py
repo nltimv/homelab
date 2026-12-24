@@ -6,14 +6,16 @@
     tools/make_secrets.py --list               what there is, without values
 
 Values stage 1 already has (the Proxmox CSI token, the PowerDNS key, the mail
-relay) are read from its encrypted files, Grafana's password is made up, and the
-rest is asked for. Nothing is written in the clear. The checkout is found through the vault symlink, as in
-stage 1; --secrets-repo overrides that. Needs sops and the age key.
+relay) are read from its encrypted files, passwords only stage 3 uses are made
+up, and the rest is asked for. Nothing is written in the clear. The checkout is
+found through the vault symlink, as in stage 1; --secrets-repo overrides that.
+Needs sops and the age key.
 """
 
 import argparse
 import getpass
 import pathlib
+import re
 import secrets
 import subprocess
 import sys
@@ -51,6 +53,19 @@ class Sources:
         print("\nidrac-exporter: reads the server's hardware health\n"
               f"  iDRAC > iDRAC Settings > Users > Add: user name {IDRAC_USER}, role Read Only")
         return {"username": IDRAC_USER, "password": self.ask("its password")}
+
+    def bucket(self):
+        print("\npostgres-backup-bucket: where PostgreSQL's backups go. The README says how to make the bucket")
+        bucket = input("  bucket name: ").strip()
+        endpoint = input("  its endpoint (s3.<region>.backblazeb2.com): ").strip()
+        region = re.fullmatch(r"(?:https://)?s3\.([a-z0-9-]+)\.backblazeb2\.com/?", endpoint)
+        if not re.fullmatch(r"[a-zA-Z0-9-]{6,63}", bucket) or not region:
+            sys.exit("That is not a bucket name and an endpoint, so this one was not written. Run this again.")
+        return {"BACKUP_BUCKET": bucket, "BACKUP_REGION": region[1]}
+
+    def bucket_key(self):
+        print("\npostgres-backup: the application key for that bucket only, Read and Write")
+        return {"access-key-id": self.ask("keyID"), "secret-access-key": self.ask("applicationKey")}
 
     def mail(self):
         vault = self.vault()
@@ -92,12 +107,22 @@ def mail_values(to, relay):
 IDRAC_USER = "exporter"
 
 
+def login(user):
+    # Without characters that mean something in a connection URL.
+    return {"username": user, "password": secrets.token_urlsafe(24)}
+
+
 class Entry(typing.NamedTuple):
     layer: str          # the directory in homelab-secrets, a Flux Kustomization each
     namespace: str
     secret: str
     keys: tuple
     make: typing.Callable
+    copy: tuple = ()    # (layer, namespace) of a second place that needs the same one
+
+    @property
+    def places(self):
+        return [(self.layer, self.namespace)] + ([self.copy] if self.copy else [])
 
 
 # By the file's name.
@@ -118,16 +143,29 @@ SECRETS = {
     "grafana-admin": Entry("observability", "monitoring", "grafana-admin", ("admin-user", "admin-password"),
                            lambda s: {"admin-user": "admin", "admin-password": secrets.token_urlsafe(24)}),
     "idrac": Entry("observability", "monitoring", "idrac", ("username", "password"), Sources.idrac),
+    "postgres-backup-bucket": Entry("databases", "flux-system", "postgres-backup-bucket", ("BACKUP_BUCKET", "BACKUP_REGION"),
+                                    Sources.bucket),
+    "postgres-backup": Entry("databases", "databases", "postgres-backup", ("access-key-id", "secret-access-key"),
+                             Sources.bucket_key),
+    "nextcloud-db": Entry("databases", "databases", "nextcloud-db", ("username", "password"),
+                          lambda s: login("nextcloud"), copy=("apps", "nextcloud")),
+    "nextcloud-admin": Entry("apps", "nextcloud", "nextcloud-admin", ("username", "password"), lambda s: login("admin")),
 }
 
 
 def write(repo, name, sources):
     entry = SECRETS[name]
     data = entry.make(sources)
-    path = f"{LAYERS}/{entry.layer}/{name}.yaml"
+    for layer, namespace in entry.places:
+        write_one(repo, name, layer, namespace, entry.secret, data)
+
+
+def write_one(repo, name, layer, namespace, secret, data):
+    path = f"{LAYERS}/{layer}/{name}.yaml"
     manifest = {"apiVersion": "v1", "kind": "Secret",
-                # Lets a HelmRelease that reads it notice a change at once.
-                "metadata": {"name": entry.secret, "namespace": entry.namespace, "labels": {"reconcile.fluxcd.io/watch": "Enabled"}},
+                # Lets Flux and the PostgreSQL operator notice a change at once.
+                "metadata": {"name": secret, "namespace": namespace,
+                             "labels": {"reconcile.fluxcd.io/watch": "Enabled", "cnpg.io/reload": "true"}},
                 "type": "Opaque", "stringData": data}
     # The rule in .sops.yaml is chosen by the name it will have, not by stdin's.
     encrypted = subprocess.run(
@@ -139,7 +177,7 @@ def write(repo, name, sources):
     (repo / path).write_text(encrypted)
 
     # Flux applies what kustomization.yaml lists.
-    listing = repo / LAYERS / entry.layer / "kustomization.yaml"
+    listing = repo / LAYERS / layer / "kustomization.yaml"
     text = listing.read_text()
     resources = yaml.safe_load(text).get("resources") or []
     if f"{name}.yaml" not in resources:
@@ -159,10 +197,10 @@ def main():
     if not (repo / ".sops.yaml").is_file() or not (repo / LAYERS).is_dir():
         sys.exit(f"{repo} is not the homelab-secrets checkout. Symlink stage 1's vault into it, or pass --secrets-repo.")
 
-    exists = {name: (repo / LAYERS / e.layer / f"{name}.yaml").is_file() for name, e in SECRETS.items()}
+    exists = {name: all((repo / LAYERS / layer / f"{name}.yaml").is_file() for layer, _ in e.places) for name, e in SECRETS.items()}
     if args.list:
         for name, e in SECRETS.items():
-            print(f"{'present' if exists[name] else 'MISSING'}  {name}  ({e.namespace}/{e.secret})")
+            print(f"{'present' if exists[name] else 'MISSING'}  {name}  ({', '.join(f'{namespace}/{e.secret}' for _, namespace in e.places)})")
         return
     todo = args.rotate or [name for name, there in exists.items() if not there]
     if not todo:
@@ -172,7 +210,7 @@ def main():
     for name in todo:
         write(repo, name, sources)
     print(f"\nCommit and push {repo}. Flux applies them within an hour, or at once with:\n"
-          + "\n".join(f"  flux reconcile kustomization {layer}-secrets --with-source" for layer in sorted({SECRETS[n].layer for n in todo})))
+          + "\n".join(f"  flux reconcile kustomization {layer}-secrets --with-source" for layer in sorted({layer for n in todo for layer, _ in SECRETS[n].places})))
 
 
 if __name__ == "__main__":

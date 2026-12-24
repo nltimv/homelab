@@ -89,3 +89,35 @@ spec:
           annotations:
             summary: 'Certificate {{ $labels.name }} expires in {{ $value | humanizeDuration }}'
             description: It should have been renewed two weeks ago.
+
+    - name: databases
+      rules:
+        - alert: PostgresDown
+          expr: absent(cnpg_collector_up{namespace="databases"} == 1)
+          for: 10m
+          labels: { severity: critical }
+          annotations:
+            summary: No PostgreSQL instance is up
+            description: 'Every app with a database is down. See: kubectl -n databases describe cluster postgres'
+        - alert: PostgresCopyMissing
+          expr: max(cnpg_pg_replication_streaming_replicas{namespace="databases"}) < 2
+          for: 30m
+          labels: { severity: warning }
+          annotations:
+            summary: 'PostgreSQL has {{ $value }} of its 2 copies'
+            description: 'It works, with less to fall back on. See: kubectl -n databases get pods'
+        # The bucket is the only copy that is not on this machine.
+        - alert: PostgresChangesNotBackedUp
+          expr: max(cnpg_collector_pg_wal_archive_status{namespace="databases", value="ready"}) > 5
+          for: 30m
+          labels: { severity: critical }
+          annotations:
+            summary: "PostgreSQL's changes do not reach the backup bucket"
+            description: Its volumes fill up until they do. The log of the plugin-barman-cloud container says why.
+        - alert: PostgresBackupTooOld
+          expr: time() - max(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="databases"}) > 36 * 3600
+          for: 1h
+          labels: { severity: critical }
+          annotations:
+            summary: The last full PostgreSQL backup is more than 36 hours old
+            description: 'There should be one every night. See: kubectl -n databases get backups'

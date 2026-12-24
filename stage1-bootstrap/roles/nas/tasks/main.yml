@@ -40,6 +40,17 @@
   loop_control:
     label: "{{ item.name }}"
 
+- name: nas | app directories
+  ansible.builtin.file:
+    path: "{{ nas_root }}/{{ item.0.name }}{{ item.1.path }}"
+    state: directory
+    owner: "{{ item.1.owner | default(item.0.uid) }}"
+    group: "{{ item.1.owner | default(item.0.uid) }}"
+    mode: "{{ item.1.mode }}"
+  loop: "{{ nas_app_directories | product([{'path': '', 'owner': 0, 'mode': '0755'}, {'path': '/data', 'mode': '0750'}]) | list }}"
+  loop_control:
+    label: "{{ item.0.name }}{{ item.1.path }}"
+
 - name: nas | Samba configuration
   ansible.builtin.template:
     src: smb.conf.j2
