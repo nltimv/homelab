@@ -92,6 +92,15 @@ def databases():
     report(bool(done), "there is a full PostgreSQL backup", "see kubectl -n databases get backups")
 
 
+def usage():
+    """What k9s and `kubectl top` show: metrics-server has a measurement of every node."""
+    done = run("kubectl", "get", "--raw", "/apis/metrics.k8s.io/v1beta1/nodes")
+    measured = {n["metadata"]["name"] for n in json.loads(done.stdout)["items"]} if done.returncode == 0 else set()
+    missing = sorted({n["metadata"]["name"] for n in get("nodes")} - measured)
+    report(done.returncode == 0 and not missing, "metrics-server measures every node",
+           done.stderr.strip() or "nothing from " + ", ".join(missing))
+
+
 def monitoring():
     up = {}
     for series in query("vmsingle-vm:8428", "/api/v1/query", "min by (job) (up)"):
@@ -186,6 +195,7 @@ def main():
     if options.public:
         page(f"https://hello.{public}, through Cloudflare", f"https://hello.{public}/")
     databases()
+    usage()
     monitoring()
     if options.test_alert:
         alert()
