@@ -34,7 +34,9 @@ def documents(path):
 
 
 def apply(objects, namespace="default"):
-    run("kubectl", "-n", namespace, "apply", "--server-side", "--force-conflicts", "-f", "-", input=yaml.safe_dump_all(objects))
+    # `namespace` is for objects that name none; -n would refuse the others.
+    run("kubectl", "config", "set-context", "--current", f"--namespace={namespace}")
+    run("kubectl", "apply", "--server-side", "--force-conflicts", "-f", "-", input=yaml.safe_dump_all(objects))
 
 
 def install(path):
@@ -69,10 +71,10 @@ def bucket():
         "readinessProbe": {"httpGet": {"path": "/health", "port": 9000}}}]}},
         {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "s3"},
          "spec": {"selector": {"app": "s3"}, "ports": [{"port": 9000}]}}])
-    run("kubectl", "wait", "--for=condition=Ready", "--timeout=3m", "pod/s3")
+    run("kubectl", "-n", "default", "wait", "--for=condition=Ready", "--timeout=3m", "pod/s3")
     login = {**os.environ, "AWS_ACCESS_KEY_ID": KEY, "AWS_SECRET_ACCESS_KEY": SECRET, "AWS_DEFAULT_REGION": REGION}
     aws = ["aws", "--endpoint-url", "http://127.0.0.1:19000", "s3api"]
-    forward = subprocess.Popen(["kubectl", "port-forward", "pod/s3", "19000:9000"], stdout=subprocess.DEVNULL)
+    forward = subprocess.Popen(["kubectl", "-n", "default", "port-forward", "pod/s3", "19000:9000"], stdout=subprocess.DEVNULL)
     try:
         time.sleep(3)
         run(*aws, "create-bucket", "--bucket", BUCKET, "--object-lock-enabled-for-bucket",
