@@ -144,6 +144,7 @@ to `infrastructure-secrets`, which `apps` then depends on.
 | Cilium | `infrastructure/controllers/cilium.yaml`, then `task stage2:render`, and commit both. Stage 2's machine config carries a copy |
 | Gateway API CRDs | the tag in `clusters/homelab/infrastructure.yaml` and the annotation in `cilium.yaml`; follow the version Cilium is built against |
 | Flux | its pin in `stage1-bootstrap/roles/toolchain`, then `task stage2:render`. Flux applies its own new manifests |
+| The certificates the iDRAC is checked with | `letsencrypt-intermediates` in `observability/controllers/idrac-exporter.yaml`, then `kubectl -n monitoring rollout restart deployment idrac-exporter`. The log says `unknown authority` when Let's Encrypt has started using a new one |
 | Addresses, zones | `network.yml` first; `task stage3:validate` names what has to follow |
 | A token or password, the mail settings | `task stage3:secrets -- --rotate <name>` (`--list` shows the names) |
 

@@ -89,8 +89,9 @@ def monitoring():
         up[series["metric"].get("job", "")] = series["value"][1] == "1"
     down = sorted(job for job, works in up.items() if not works)
     report(bool(up) and not down, "every scrape target answers", ", ".join(down) or "there are none")
-    for job in ("proxmox", "idrac"):
-        report(up.get(job, False), f"{job} is measured", "no answer from its exporter")
+    report(up.get("proxmox", False), "proxmox is measured", "no answer from prometheus-pve-exporter.service on the host")
+    log = "" if up.get("idrac") else run("kubectl", "-n", "monitoring", "logs", "deployment/idrac-exporter", "--tail=8").stdout
+    report(up.get("idrac", False), "idrac is measured", f"no answer from its exporter, whose log ends with\n{log}")
     logs = query("loki:3100", "/loki/api/v1/query", 'sum(count_over_time({namespace="flux-system"}[1h]))')
     report(bool(logs), "logs arrive in Loki", "nothing from flux-system in the last hour")
     for series in query("vmsingle-vm:8428", "/api/v1/query", 'ALERTS{alertstate="firing", severity=~"warning|critical"}'):

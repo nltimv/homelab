@@ -9,6 +9,7 @@ stages below are repeated here. This is what keeps those copies honest.
 
 import ipaddress
 import pathlib
+import re
 import sys
 
 import yaml
@@ -111,6 +112,11 @@ def main() -> int:
     pools = f"({storage['pve_ssd_storage']}|{storage['pve_hdd_storage']})"
     for rule in (r for g in objects["VMRule", "homelab"]["spec"]["groups"] for r in g["rules"]):
         check(rule["alert"] != "ZFSPoolFillingUp" or pools in rule["expr"], f"a ZFSPoolFillingUp rule is not about {pools}")
+
+    # `$1_` is the group named "1_", which is empty; `${1}_` is what is meant.
+    for file in (ROOT / "observability").rglob("*.yaml"):
+        for found in re.findall(r"\$\d+[A-Za-z_]\w*", file.read_text()):
+            errors.append(f"{file.relative_to(ROOT)}: {found} is read as one name; write ${{1}}_")
 
     # --- versions repeated within this directory -------------------------------
     crds = objects["GitRepository", "gateway-api"]["spec"]["ref"]["tag"]
