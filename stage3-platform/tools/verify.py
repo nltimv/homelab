@@ -4,9 +4,11 @@
     tools/verify.py                 everything but the public side
     tools/verify.py --public        also hello.nltimv.com through Cloudflare
     tools/verify.py --no-storage    skip the test volumes
+    tools/verify.py --test-alert    also send an alert, to see that its mail arrives
 
-Reads only, except for one namespace it creates to test storage with and
-deletes again: a pod writes to a volume of every StorageClass and to the NAS.
+Reads only, except for that alert and one namespace it creates to test storage
+with and deletes again: a pod writes to a volume of every StorageClass and to
+the NAS.
 Uses $KUBECONFIG, or else what `task stage2:access` fetched. Needs kubectl and
 curl.
 """
@@ -17,6 +19,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import urllib.parse
 
 import yaml
 
@@ -62,9 +65,47 @@ def ready(kind, condition="Ready"):
     return items
 
 
-def page(what, url, *options):
+def page(what, url, *options, text="hello from the homelab"):
     done = run("curl", "--silent", "--show-error", "--fail", "--max-time", "15", *options, url)
-    report(done.returncode == 0 and "hello from the homelab" in done.stdout, what, done.stderr.strip() or "another page answered")
+    report(done.returncode == 0 and text in done.stdout, what, done.stderr.strip() or "another page answered")
+
+
+def service(name, path):
+    """The API server's own way to a Service, so nothing has to be published for this."""
+    return f"/api/v1/namespaces/monitoring/services/{name}/proxy{path}"
+
+
+def query(name, path, expression):
+    done = run("kubectl", "get", "--raw", service(name, f"{path}?query={urllib.parse.quote(expression, safe='')}"))
+    if done.returncode:
+        report(False, f"query {name}", done.stderr.strip())
+        return []
+    return json.loads(done.stdout)["data"]["result"]
+
+
+def monitoring():
+    up = {}
+    for series in query("vmsingle-vm:8428", "/api/v1/query", "min by (job) (up)"):
+        up[series["metric"].get("job", "")] = series["value"][1] == "1"
+    down = sorted(job for job, works in up.items() if not works)
+    report(bool(up) and not down, "every scrape target answers", ", ".join(down) or "there are none")
+    for job in ("proxmox", "idrac"):
+        report(up.get(job, False), f"{job} is measured", "no answer from its exporter")
+    logs = query("loki:3100", "/loki/api/v1/query", 'sum(count_over_time({namespace="flux-system"}[1h]))')
+    report(bool(logs), "logs arrive in Loki", "nothing from flux-system in the last hour")
+    for series in query("vmsingle-vm:8428", "/api/v1/query", 'ALERTS{alertstate="firing", severity=~"warning|critical"}'):
+        labels = series["metric"]
+        print(f"      firing now: {labels['alertname']} " + " ".join(
+            f"{k}={v}" for k, v in sorted(labels.items()) if k in ("namespace", "name", "id", "pod", "job")))
+
+
+def alert():
+    done = run("kubectl", "-n", "monitoring", "exec", "vmalertmanager-vm-0", "-c", "alertmanager", "--",
+               "amtool", "--alertmanager.url=http://localhost:9093", "alert", "add", "TestAlert", "severity=warning",
+               '--annotation=summary="This is a test"', '--annotation=description="Alerts from the homelab reach you."')
+    report(done.returncode == 0, "Alertmanager takes a test alert", done.stderr.strip())
+    if not done.returncode:
+        print("      its mail should arrive within a few minutes, and one that it is resolved some ten minutes after")
 
 
 def storage(nas):
@@ -108,6 +149,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--public", action="store_true")
     parser.add_argument("--no-storage", action="store_true")
+    parser.add_argument("--test-alert", action="store_true")
     options = parser.parse_args()
 
     network = yaml.safe_load((REPO / "stage0-network/group_vars/all/network.yml").read_text())
@@ -126,11 +168,15 @@ def main():
 
     # By name, so this covers DNS, ARP, the route and a certificate that curl trusts.
     page(f"https://hello.{internal}", f"https://hello.{internal}/")
+    page(f"https://grafana.{internal}", f"https://grafana.{internal}/api/health", text='"database"')
     # The certificate is Cloudflare's to trust, not ours, hence --insecure.
     page(f"https://hello.{public}, straight from its Gateway", f"https://hello.{public}/",
          "--insecure", "--resolve", f"hello.{public}:443:{vlan['gateways']['external']}")
     if options.public:
         page(f"https://hello.{public}, through Cloudflare", f"https://hello.{public}/")
+    monitoring()
+    if options.test_alert:
+        alert()
     if not options.no_storage:
         storage(network["infra_hosts"]["nas"]["ip"])
 

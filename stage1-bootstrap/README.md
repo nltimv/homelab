@@ -191,7 +191,6 @@ Each piece can be run on its own: `host.yml`, `lxcs.yml`, `netcore.yml`,
 
 - **Proxmox Backup Server** (phase 2b, §7.7): `hddpool/pbs` is created and
   waiting; the datastore, the B2 S3 datastore and the sync job come next.
-- **iDRAC Redfish exporter** (§5.1).
 - **restic from the nas to B2** (§7.7).
 - **NUMA** is a per-VM setting and belongs to stage 2's VM definitions.
 

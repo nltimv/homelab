@@ -12,9 +12,10 @@ tasks:
       - tools/validate.py
 
   test:
-    desc: What CI runs - validate, and apply everything to a throwaway API server (needs helm, kubectl and internet)
+    desc: What CI runs - validate, try the alert rules, and apply everything to a throwaway API server (needs helm, kubectl and internet)
     cmds:
       - tools/validate.py
+      - tests/rules.py
       - tests/apply.py
 
   secrets:
@@ -25,6 +26,6 @@ tasks:
   # --- against the cluster ---------------------------------------------------
 
   verify:
-    desc: Check the running platform, including test volumes. `-- --public` also goes through Cloudflare
+    desc: Check the running platform, including test volumes. `-- --public` also goes through Cloudflare, `-- --test-alert` sends a mail
     cmds:
       - tools/verify.py {{.CLI_ARGS}}

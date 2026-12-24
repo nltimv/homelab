@@ -1,0 +1,116 @@
+# Made-up measurements for the rules in observability/configs/rules.yaml, and
+# what should fire on them. Run by tests/rules.py.
+evaluation_interval: 1m
+tests:
+  - name: a full pool warns, then becomes critical; the other pool and other storage stay quiet
+    interval: 1m
+    input_series:
+      - { series: 'pve_disk_size_bytes{id="storage/pve/ssdpool"}', values: "1000x200" }
+      - { series: 'pve_disk_usage_bytes{id="storage/pve/ssdpool"}', values: "700x30 800x80 900x90" }
+      - { series: 'pve_disk_size_bytes{id="storage/pve/hddpool"}', values: "1000x200" }
+      - { series: 'pve_disk_usage_bytes{id="storage/pve/hddpool"}', values: "740x200" }
+      - { series: 'pve_disk_size_bytes{id="storage/pve/local"}', values: "1000x200" }
+      - { series: 'pve_disk_usage_bytes{id="storage/pve/local"}', values: "990x200" }
+      - { series: 'up{job="proxmox"}', values: "1x200" }
+    alert_rule_test:
+      - { groupname: proxmox, alertname: ZFSPoolFillingUp, eval_time: 25m, exp_alerts: [] }
+      - groupname: proxmox
+        alertname: ZFSPoolFillingUp
+        eval_time: 60m
+        exp_alerts:
+          - exp_labels: { id: storage/pve/ssdpool, severity: warning }
+            exp_annotations:
+              summary: storage/pve/ssdpool is 80% full
+              description: Above 80% it gets slow, at 100% every VM stops. Delete something or add disks (PLAN.md §2.5).
+      - groupname: proxmox
+        alertname: ZFSPoolFillingUp
+        eval_time: 150m
+        exp_alerts:
+          - exp_labels: { id: storage/pve/ssdpool, severity: warning }
+            exp_annotations:
+              summary: storage/pve/ssdpool is 90% full
+              description: Above 80% it gets slow, at 100% every VM stops. Delete something or add disks (PLAN.md §2.5).
+          - exp_labels: { id: storage/pve/ssdpool, severity: critical }
+            exp_annotations:
+              summary: storage/pve/ssdpool is 90% full
+              description: Make room now. At 100% every VM stops.
+      - { groupname: proxmox, alertname: ProxmoxNotReporting, eval_time: 60m, exp_alerts: [] }
+
+  - name: a stopped guest matters if it starts with the host
+    interval: 1m
+    input_series:
+      - { series: 'pve_up{id="qemu/2021"}', values: "0x60" }
+      - { series: 'pve_onboot_status{id="qemu/2021", node="pve", type="qemu"}', values: "1x60" }
+      - { series: 'pve_up{id="qemu/9000"}', values: "0x60" }
+      - { series: 'pve_onboot_status{id="qemu/9000", node="pve", type="qemu"}', values: "0x60" }
+    alert_rule_test:
+      - groupname: proxmox
+        alertname: ProxmoxGuestDown
+        eval_time: 30m
+        exp_alerts:
+          - exp_labels: { id: qemu/2021, severity: critical }
+            exp_annotations:
+              summary: Proxmox guest qemu/2021 is not running
+              description: It starts with the host, so it should be. Stage 2's nodes are repaired with stage2-replace.
+      # Nothing at all came in from the exporter.
+      - groupname: proxmox
+        alertname: ProxmoxNotReporting
+        eval_time: 30m
+        exp_alerts:
+          - exp_labels: { job: proxmox, severity: warning }
+            exp_annotations:
+              summary: No measurements from the Proxmox host
+              description: Nothing watches the ZFS pools meanwhile. Look at prometheus-pve-exporter.service on the host.
+
+  - name: one failed drive; healthy and unknown parts stay quiet
+    interval: 1m
+    input_series:
+      - { series: 'idrac_system_health{job="idrac", status="OK"}', values: "0x60" }
+      - { series: 'idrac_storage_drive_health{job="idrac", id="Disk.Bay.3", status="Critical"}', values: "2x60" }
+      - { series: 'idrac_storage_drive_health{job="idrac", id="Disk.Bay.4", status=""}', values: "-1x60" }
+      - { series: 'idrac_power_supply_health{job="idrac", id="1", status="Other"}', values: "10x60" }
+      - { series: 'up{job="idrac"}', values: "1x60" }
+    alert_rule_test:
+      - groupname: hardware
+        alertname: ServerHardwareUnhealthy
+        eval_time: 30m
+        exp_alerts:
+          - exp_labels: { job: idrac, id: Disk.Bay.3, status: Critical, part: idrac_storage_drive_health, severity: critical }
+            exp_annotations:
+              summary: "Server hardware: idrac_storage_drive_health Disk.Bay.3 is Critical"
+              description: Details are in the iDRAC, https://idrac-vms1.nltimv.net.
+      - { groupname: hardware, alertname: HardwareNotReporting, eval_time: 55m, exp_alerts: [] }
+
+  - name: Flux and certificates
+    interval: 1m
+    input_series:
+      - { series: 'flux_resource_info{customresource_kind="HelmRelease", name="loki", ready="False"}', values: "1x120" }
+      - { series: 'flux_resource_info{customresource_kind="HelmRelease", name="paused", ready="False", suspended="true"}', values: "1x120" }
+      - { series: 'flux_resource_info{customresource_kind="Kustomization", name="apps", ready="True"}', values: "1x120" }
+      - { series: 'certmanager_certificate_ready_status{name="external", condition="True"}', values: "0x120" }
+      - { series: 'certmanager_certificate_ready_status{name="internal", condition="True"}', values: "1x120" }
+      - { series: 'certmanager_certificate_expiration_timestamp_seconds{name="internal"}', values: "947548800x120" }  # ten days on; time starts at 2000-01-01
+    alert_rule_test:
+      - groupname: platform
+        alertname: FluxNotReady
+        eval_time: 60m
+        exp_alerts:
+          - exp_labels: { customresource_kind: HelmRelease, name: loki, ready: "False", severity: warning }
+            exp_annotations:
+              summary: HelmRelease loki does not reconcile
+              description: "What is in Git is not what runs. See: flux get all -A --status-selector ready=false"
+      - groupname: platform
+        alertname: CertificateNotReady
+        eval_time: 90m
+        exp_alerts:
+          - exp_labels: { name: external, condition: "True", severity: warning }
+            exp_annotations:
+              summary: Certificate external is not ready
+      - groupname: platform
+        alertname: CertificateExpiresSoon
+        eval_time: 100m
+        exp_alerts:
+          - exp_labels: { name: internal, severity: critical }
+            exp_annotations:
+              summary: Certificate internal expires in 9d 22h 20m 0s
+              description: It should have been renewed two weeks ago.

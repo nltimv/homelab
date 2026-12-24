@@ -1,0 +1,64 @@
+# Monitoring, after the infrastructure layer (its volumes and Gateways).
+#
+#   secrets      from homelab-secrets
+#   controllers  metrics, logs, dashboards and the exporters
+#   configs      what those act on: scrape targets, alert rules, dashboards, routes
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: observability-secrets
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-base
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./stage3-platform/observability
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: homelab-secrets
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: observability-controllers
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-controllers
+    - name: observability-secrets
+  interval: 1h
+  retryInterval: 2m
+  timeout: 20m
+  path: ./stage3-platform/observability/controllers
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: observability-configs
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-configs
+    - name: observability-controllers
+  interval: 1h
+  retryInterval: 2m
+  timeout: 10m
+  path: ./stage3-platform/observability/configs
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

@@ -1,0 +1,74 @@
+# Logs, in one process, with its chunks on the HDD pool.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: grafana-community
+  namespace: monitoring
+spec:
+  interval: 24h
+  url: https://grafana-community.github.io/helm-charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: loki
+  namespace: monitoring
+spec:
+  interval: 1h
+  timeout: 10m
+  chart:
+    spec:
+      chart: loki
+      version: 22.6.1
+      sourceRef:
+        kind: HelmRepository
+        name: grafana-community
+  install:
+    strategy:
+      name: RetryOnFailure
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+  values:
+    deploymentMode: Monolithic
+    loki:
+      # Reachable from inside the cluster only.
+      auth_enabled: false
+      commonConfig:
+        replication_factor: 1
+      storage:
+        type: filesystem
+      schemaConfig:
+        configs:
+          - from: "2026-12-01"
+            store: tsdb
+            object_store: filesystem
+            schema: v13
+            index: { prefix: index_, period: 24h }
+      limits_config:
+        retention_period: 30d
+      # Without this the retention period deletes nothing.
+      compactor:
+        retention_enabled: true
+        delete_request_store: filesystem
+      analytics:
+        reporting_enabled: false
+    singleBinary:
+      replicas: 1
+      persistence:
+        storageClass: proxmox-hdd
+        size: 100Gi
+      resources:
+        requests: { cpu: 100m, memory: 512Mi }
+        limits: { memory: 2Gi }
+    # For a Loki of many processes.
+    read: { replicas: 0 }
+    write: { replicas: 0 }
+    backend: { replicas: 0 }
+    gateway: { enabled: false }
+    chunksCache: { enabled: false }
+    resultsCache: { enabled: false }
+    lokiCanary: { enabled: false }
+    test: { enabled: false }
+    sidecar:
+      rules: { enabled: false }
